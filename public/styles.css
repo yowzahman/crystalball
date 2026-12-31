@@ -1863,6 +1863,67 @@ dialog.cb-dialog::backdrop {
   letter-spacing: 0.05em;
 }
 
+/* ==================== Entries So Far Row (Deathpool-style) ==================== */
+.entries-so-far-card {
+  padding: 0.95rem 1.15rem;
+}
+
+.entry-so-far {
+  margin-top: 0.9rem;
+  border-top: 1px solid #e2e8f0;
+  padding-top: 0.78rem;
+}
+
+.entries-so-far-card .entry-so-far {
+  margin-top: 0;
+  border-top: 0;
+  padding-top: 0;
+}
+
+.entry-so-far-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+  flex-wrap: wrap;
+  margin-bottom: 0.5rem;
+}
+
+.entry-so-far-label {
+  font-family: var(--font-heading);
+  font-size: 0.74rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-muted);
+}
+
+.entry-so-far-counts {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.entry-so-far-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.42rem;
+}
+
+.entry-so-far-chips .chip {
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1;
+}
+
+.entry-so-far-note {
+  margin: 0.52rem 0 0;
+  font-size: 0.78rem;
+  color: var(--text-muted);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .ticker-track { animation: none; }
   .pulse-dot { animation: none; }

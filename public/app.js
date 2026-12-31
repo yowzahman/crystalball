@@ -374,6 +374,39 @@ async function loadSeason(year) {
   renderAllVisible();
 }
 
+function renderEntriesSoFarRow(season, entries, totalQuestions, { deadlineIso = null } = {}) {
+  const list = entries || [];
+  if (list.length === 0) return "";
+  const sorted = [...list].sort((a, b) => {
+    if (Boolean(a.isComplete) !== Boolean(b.isComplete)) return a.isComplete ? -1 : 1;
+    const diff = (b.answeredCount ?? 0) - (a.answeredCount ?? 0);
+    if (diff !== 0) return diff;
+    return String(a.playerName || "").localeCompare(String(b.playerName || ""));
+  });
+  const finishedCount = sorted.filter((e) => e.isComplete).length;
+  const startedCount = sorted.length - finishedCount;
+  const sealedCount = sorted.filter((e) => e.isSecret || e.answersRedacted).length;
+  const chipsHtml = sorted
+    .map((e) => {
+      const visIcon = e.isSecret || e.answersRedacted ? "🔒" : "👁️";
+      const answered = e.answeredCount ?? (e.isComplete ? totalQuestions : 0);
+      return e.isComplete
+        ? `<span class="chip chip-emerald">${visIcon} ${esc(e.playerName)} (${answered}/${totalQuestions} ✓)</span>`
+        : `<span class="chip chip-gold">${visIcon} ${esc(e.playerName)} (${answered}/${totalQuestions})</span>`;
+    })
+    .join("");
+  return `
+    <div class="entry-so-far">
+      <div class="entry-so-far-head">
+        <span class="entry-so-far-label">${esc(season)} Entries So Far</span>
+        <span class="entry-so-far-counts">${finishedCount} finished${startedCount > 0 ? ` · ${startedCount} in progress` : ""}</span>
+      </div>
+      <div class="entry-so-far-chips">${chipsHtml}</div>
+      ${deadlineIso && sealedCount > 0 ? `<p class="entry-so-far-note">🔒 Sealed picks stay hidden until <strong>${esc(fmtBogota(deadlineIso))}</strong>.</p>` : ""}
+    </div>
+  `;
+}
+
 async function refreshSeasonSilently(year) {
   try {
     const data = await apiFetch(`/api/season/${year}`);
@@ -383,12 +416,12 @@ async function refreshSeasonSilently(year) {
     if (state.activeTab !== "entry") {
       renderActiveTab();
     } else {
-      // Update player dropdown options if present without destroying active inputs
+      // Update player dropdown and Entries So Far row without destroying active inputs
+      const activeCount = (data.questions || []).filter((q) => q.status !== "void").length;
+      const entries = data.entries || [];
       const sel = document.getElementById("resume-player-select");
       if (sel) {
         const curVal = sel.value;
-        const activeCount = (data.questions || []).filter((q) => q.status !== "void").length;
-        const entries = data.entries || [];
         sel.innerHTML =
           `<option value="">${entries.length > 0 ? "Select your name to resume or edit…" : "No saved entries yet — start below"}</option>` +
           entries
@@ -400,6 +433,10 @@ async function refreshSeasonSilently(year) {
         sel.value = curVal;
         const btn = document.getElementById("resume-draft-btn");
         if (btn && entries.length > 0) btn.disabled = false;
+      }
+      const slot = document.getElementById("entry-so-far-slot");
+      if (slot) {
+        slot.innerHTML = renderEntriesSoFarRow(data.settings.season, entries, activeCount);
       }
     }
   } catch {
@@ -1134,6 +1171,7 @@ function renderEntryView() {
              </form>
              <div id="resume-error-box" style="margin-top:0.65rem;" hidden></div>`
       }
+      <div id="entry-so-far-slot">${renderEntriesSoFarRow(settings.season, entryList, activeQuestions.length)}</div>
     </div>
 
     <form id="entry-form" novalidate>
@@ -1509,7 +1547,8 @@ function renderLeaderboardView() {
   const host = document.getElementById("view-leaderboard");
   if (!host || !state.data) return;
 
-  const { settings, summary, standingsProjected, standingsConfirmed, entries, lastOracleRun } = state.data;
+  const { settings, summary, standingsProjected, standingsConfirmed, entries, questions, lastOracleRun } = state.data;
+  const activeQuestionsCount = (questions || []).filter((q) => q.status !== "void").length;
   const rows = state.leaderboardMode === "confirmed" ? standingsConfirmed : standingsProjected;
   const maxScore = Math.max(
     1,
@@ -1570,9 +1609,9 @@ function renderLeaderboardView() {
       </div>
     </div>
 
-    ${sealedEntries.length > 0 && !settings.entriesLocked ? `
-      <div class="banner-note">
-        <strong>Sealed Ballots (${sealedEntries.length}):</strong> ${sealedEntries.map((e) => esc(e.playerName)).join(", ")} ${sealedEntries.length === 1 ? "has" : "have"} locked picks hidden until <strong>${esc(fmtBogota(settings.entryDeadlineIso))}</strong>. They join the live rankings automatically once entries lock.
+    ${!settings.entriesLocked && entries.length > 0 ? `
+      <div class="card entries-so-far-card">
+        ${renderEntriesSoFarRow(settings.season, entries, activeQuestionsCount, { deadlineIso: settings.entryDeadlineIso })}
       </div>` : ""}
 
     ${rows.length === 0 ? `
