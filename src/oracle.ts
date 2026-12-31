@@ -391,6 +391,396 @@ export function parseKalshiEventProbs(
 }
 
 // ============================================================
+// External Full-Year Forecast Parsers (cumulative annual totals)
+// ============================================================
+
+function parseCompactNumber(raw: string): number | null {
+  const cleaned = raw.trim().replace(/[$,\s]/g, "").toLowerCase();
+  const m = /^(\d+(?:\.\d+)?)([km])?$/.exec(cleaned);
+  if (!m) return null;
+  const base = Number(m[1]);
+  if (!Number.isFinite(base)) return null;
+  const mult = m[2] === "m" ? 1_000_000 : m[2] === "k" ? 1_000 : 1;
+  return base * mult;
+}
+
+/**
+ * Finds the implied 50% crossing (median) from monotone non-increasing survival
+ * probabilities S(x) = P(X > x) using Pool-Adjacent-Violators (PAVA) smoothing.
+ */
+function solveSurvivalMedian(points: Array<{ threshold: number; prob: number }>): number | null {
+  if (points.length === 0) return null;
+
+  // Group and average duplicate thresholds, sorted ascending by threshold
+  const byThresh = new Map<number, { sum: number; count: number }>();
+  for (const pt of points) {
+    if (!Number.isFinite(pt.threshold) || !Number.isFinite(pt.prob)) continue;
+    const p = clampProb(pt.prob);
+    const existing = byThresh.get(pt.threshold);
+    if (existing) {
+      existing.sum += p;
+      existing.count += 1;
+    } else {
+      byThresh.set(pt.threshold, { sum: p, count: 1 });
+    }
+  }
+  const sorted = Array.from(byThresh.entries())
+    .sort((a, b) => a[0] - b[0])
+    .map(([threshold, v]) => ({ threshold, prob: v.sum / v.count }));
+  if (sorted.length === 0) return null;
+
+  // PAVA for monotone non-increasing probabilities
+  const blocks: Array<{ sum: number; count: number }> = [];
+  for (const pt of sorted) {
+    blocks.push({ sum: pt.prob, count: 1 });
+    while (blocks.length >= 2) {
+      const prev = blocks[blocks.length - 2];
+      const curr = blocks[blocks.length - 1];
+      if (prev.sum / prev.count < curr.sum / curr.count) {
+        blocks.pop();
+        prev.sum += curr.sum;
+        prev.count += curr.count;
+      } else {
+        break;
+      }
+    }
+  }
+
+  const smoothed: number[] = [];
+  for (const b of blocks) {
+    const avg = b.sum / b.count;
+    for (let i = 0; i < b.count; i += 1) smoothed.push(avg);
+  }
+
+  const target = 0.5;
+  if (smoothed[0] < target) {
+    const x0 = sorted[0].threshold;
+    const s0 = smoothed[0];
+    if (x0 > 0 && 1 - s0 > FLOAT_EPS) {
+      return Math.max(0, Math.round(((1 - target) / (1 - s0)) * x0));
+    }
+    return Math.round(x0);
+  }
+
+  const lastIdx = sorted.length - 1;
+  if (smoothed[lastIdx] > target) {
+    return Math.round(sorted[lastIdx].threshold);
+  }
+
+  for (let i = 0; i < lastIdx; i += 1) {
+    const sA = smoothed[i];
+    const sB = smoothed[i + 1];
+    const xA = sorted[i].threshold;
+    const xB = sorted[i + 1].threshold;
+    if (sA >= target && sB <= target) {
+      if (Math.abs(sA - sB) <= FLOAT_EPS) {
+        return Math.round((xA + xB) / 2);
+      }
+      const frac = (sA - target) / (sA - sB);
+      return Math.round(xA + frac * (xB - xA));
+    }
+  }
+  return Math.round(sorted[lastIdx].threshold);
+}
+
+const FLOAT_EPS = 1e-9;
+
+export function parseKalshiNumericForecast(payload: unknown): number | null {
+  if (!payload || typeof payload !== "object") return null;
+  const obj = payload as { markets?: unknown; event?: { markets?: unknown } };
+  const markets =
+    Array.isArray(obj.markets) && obj.markets.length > 0
+      ? obj.markets
+      : Array.isArray(obj.event?.markets)
+        ? obj.event!.markets
+        : [];
+  if (markets.length === 0) return null;
+
+  const points: Array<{ threshold: number; prob: number }> = [];
+  for (const entry of markets) {
+    if (!entry || typeof entry !== "object") continue;
+    const mk = entry as KalshiMarket & {
+      floor_strike?: unknown;
+      cap_strike?: unknown;
+      result?: unknown;
+    };
+
+    let prob: number | null = null;
+    const resultStr = typeof mk.result === "string" ? mk.result.trim().toLowerCase() : "";
+    if (resultStr === "yes") prob = 1;
+    else if (resultStr === "no") prob = 0;
+    else prob = extractKalshiYesProb(mk);
+    if (prob === null) continue;
+
+    let threshold: number | null = null;
+    if (
+      mk.cap_strike === null ||
+      mk.cap_strike === undefined
+    ) {
+      const floorNum = Number(mk.floor_strike);
+      if (mk.floor_strike !== null && mk.floor_strike !== undefined && Number.isFinite(floorNum)) {
+        threshold = floorNum;
+      }
+    }
+    if (threshold === null) {
+      const label = String(mk.yes_sub_title ?? mk.subtitle ?? mk.title ?? "").trim();
+      const m = /^(?:above|over|more than|at least|>=?)\s*\$?([\d,]+(?:\.\d+)?\s*[km]?)/i.exec(label);
+      if (m) threshold = parseCompactNumber(m[1]);
+    }
+    if (threshold === null) continue;
+    points.push({ threshold, prob });
+  }
+
+  return solveSurvivalMedian(points);
+}
+
+export function parsePolymarketNumericForecast(payload: unknown): number | null {
+  const eventObj = Array.isArray(payload) ? payload[0] : payload;
+  if (!eventObj || typeof eventObj !== "object") return null;
+  const markets = (eventObj as { markets?: unknown }).markets;
+  if (!Array.isArray(markets) || markets.length === 0) return null;
+
+  const survivalPoints: Array<{ threshold: number; prob: number }> = [];
+  type Bucket =
+    | { kind: "lt"; max: number; prob: number; closed: boolean }
+    | { kind: "gt"; min: number; prob: number; closed: boolean }
+    | { kind: "range"; lo: number; hi: number; prob: number; closed: boolean };
+  const buckets: Bucket[] = [];
+
+  for (const entry of markets) {
+    if (!entry || typeof entry !== "object") continue;
+    const mk = entry as PolymarketMarket;
+    const prob = extractPolymarketYesProb(mk);
+    if (prob === null) continue;
+    const closed = Boolean(mk.closed);
+
+    const groupLabel = String(mk.groupItemTitle ?? "").trim();
+    const qLabel = String(mk.question ?? "").trim();
+    const label = groupLabel || qLabel;
+
+    // 1. Cumulative threshold markets ("↑1k", "Above 5k", "At least 10", ">= 10")
+    const threshMatch =
+      /^(?:↑|>=?|above|over|at least|more than)\s*\$?([\d,]+(?:\.\d+)?\s*[km]?)/i.exec(label) ||
+      /(?:at least|more than|above|over|>=?)\s*\$?([\d,]+(?:\.\d+)?\s*[km]?)/i.exec(qLabel);
+    if (threshMatch && !/(?:between|[-–—]|less than|fewer than|under)/i.test(label)) {
+      const val = parseCompactNumber(threshMatch[1]);
+      if (val !== null) {
+        survivalPoints.push({ threshold: val, prob });
+        continue;
+      }
+    }
+
+    // 2. Disjoint range buckets ("<5", "5-7", "14-16", "20+", "200 or more")
+    const ltMatch = /^(?:<|under|less than|fewer than)\s*\$?([\d,]+(?:\.\d+)?\s*[km]?)/i.exec(label);
+    if (ltMatch) {
+      const maxVal = parseCompactNumber(ltMatch[1]);
+      if (maxVal !== null) {
+        buckets.push({ kind: "lt", max: maxVal, prob, closed });
+        continue;
+      }
+    }
+
+    const gtMatch = /^\$?([\d,]+(?:\.\d+)?\s*[km]?)\s*(?:\+|or more|or above|and above|and up)/i.exec(label);
+    if (gtMatch) {
+      const minVal = parseCompactNumber(gtMatch[1]);
+      if (minVal !== null) {
+        buckets.push({ kind: "gt", min: minVal, prob, closed });
+        continue;
+      }
+    }
+
+    const rangeMatch =
+      /\$?([\d,]+(?:\.\d+)?\s*[km]?)\s*(?:[-–—]|to)\s*\$?([\d,]+(?:\.\d+)?\s*[km]?)/i.exec(label) ||
+      /between\s*\$?([\d,]+(?:\.\d+)?\s*[km]?)\s*(?:and|[-–—]|to)\s*\$?([\d,]+(?:\.\d+)?\s*[km]?)/i.exec(qLabel);
+    if (rangeMatch) {
+      const lo = parseCompactNumber(rangeMatch[1]);
+      const hi = parseCompactNumber(rangeMatch[2]);
+      if (lo !== null && hi !== null && hi >= lo) {
+        buckets.push({ kind: "range", lo, hi, prob, closed });
+      }
+    }
+  }
+
+  if (survivalPoints.length >= 2 || (survivalPoints.length > 0 && buckets.length === 0)) {
+    return solveSurvivalMedian(survivalPoints);
+  }
+
+  if (buckets.length === 0) return null;
+
+  const interiorWidths = buckets
+    .filter((b): b is Extract<Bucket, { kind: "range" }> => b.kind === "range")
+    .map((b) => Math.max(1, b.hi - b.lo + 1))
+    .sort((a, b) => a - b);
+  const step =
+    interiorWidths.length > 0 ? interiorWidths[Math.floor(interiorWidths.length / 2)] : 3;
+
+  const centerOf = (b: Bucket): number => {
+    if (b.kind === "range") return (b.lo + b.hi) / 2;
+    if (b.kind === "lt") return Math.max(0, b.max - step / 2);
+    return b.min + step / 2;
+  };
+
+  // Single resolved winning bucket
+  const winner = buckets.find((b) => b.closed && b.prob >= 0.99);
+  if (winner) {
+    return Math.round(centerOf(winner));
+  }
+
+  let probSum = 0;
+  let weightedSum = 0;
+  for (const b of buckets) {
+    if (b.prob <= 0) continue;
+    probSum += b.prob;
+    weightedSum += b.prob * centerOf(b);
+  }
+  if (probSum <= 0) return null;
+  return Math.round(weightedSum / probSum);
+}
+
+function cleanWikiCell(raw: string): string {
+  let s = raw.trim();
+  // Strip leading HTML/table cell attributes such as align="left" | ...
+  s = s.replace(/^(?:(?:align|style|colspan|rowspan|scope|class|width|valign)\s*=\s*(?:"[^"]*"|'[^']*'|[^\s|]+)\s*)+\|\s*/i, "");
+  // Unwrap wiki links [[Target|Label]] -> Label and [[Target]] -> Target
+  s = s.replace(/\[\[([^\]|]+)\|([^\]]+)\]\]/g, "$2").replace(/\[\[([^\]]+)\]\]/g, "$1");
+  // Convert line breaks and strip HTML tags & bold/italic markers
+  s = s.replace(/<br\s*\/?>/gi, " ").replace(/<[^>]+>/g, "").replace(/'''?/g, "");
+  return s.replace(/&nbsp;/gi, " ").replace(/&ndash;/gi, "–").replace(/\s+/g, " ").trim();
+}
+
+function parseForecastNumberOrRange(cell: string): number | null {
+  const s = cell.replace(/,/g, "").replace(/[†*]/g, "").trim();
+  if (!s || /^n\/?a$/i.test(s) || s === "—" || s === "-") return null;
+  const range = /^(\d+(?:\.\d+)?)\s*[–—-]\s*(\d+(?:\.\d+)?)$/.exec(s);
+  if (range) {
+    const a = Number(range[1]);
+    const b = Number(range[2]);
+    if (Number.isFinite(a) && Number.isFinite(b)) return (a + b) / 2;
+  }
+  const single = /^(\d+(?:\.\d+)?)/.exec(s);
+  if (single) {
+    const n = Number(single[1]);
+    return Number.isFinite(n) ? n : null;
+  }
+  return null;
+}
+
+export function parseWikipediaHurricaneForecast(
+  payload: unknown
+): { forecast: number; actual: number | null; sourceCount: number } | null {
+  if (!payload || typeof payload !== "object") return null;
+  const wt = (payload as { parse?: { wikitext?: { "*"?: unknown } } }).parse?.wikitext?.["*"];
+  if (typeof wt !== "string" || !wt) return null;
+
+  const secMatch = /==\s*Seasonal forecasts\s*==/i.exec(wt);
+  if (!secMatch) return null;
+  const tableStart = wt.indexOf("{|", secMatch.index);
+  if (tableStart < 0) return null;
+  const tableEnd = wt.indexOf("|}", tableStart);
+  if (tableEnd < 0) return null;
+
+  let tableBody = wt.slice(tableStart, tableEnd);
+  // Strip self-closing <ref .../> FIRST, then <ref>...</ref>, BEFORE splitting on pipe delimiters
+  tableBody = tableBody.replace(/<ref\b[^>]*\/>/gi, "").replace(/<ref\b[^>]*>[\s\S]*?<\/ref>/gi, "");
+
+  const rows = tableBody.split(/\n\|-[^\n]*/);
+  let actual: number | null = null;
+
+  interface AgencyEntry {
+    agency: string;
+    dateMs: number | null;
+    order: number;
+    namedStorms: number;
+  }
+  const latestByAgency = new Map<string, AgencyEntry>();
+  let order = 0;
+
+  for (const row of rows) {
+    if (!row.trim() || /<hr\s*\/?>/i.test(row)) continue;
+    const rawCells: string[] = [];
+    for (const line of row.split("\n")) {
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith("{|") || trimmed.startsWith("|+") || trimmed.startsWith("!")) {
+        continue;
+      }
+      if (!trimmed.startsWith("|")) continue;
+      const withoutLead = trimmed.slice(1);
+      for (const piece of withoutLead.split("||")) {
+        rawCells.push(cleanWikiCell(piece));
+      }
+    }
+    if (rawCells.length < 2) continue;
+
+    const joined = rawCells.join(" ").toLowerCase();
+    if (
+      joined.includes("record high") ||
+      joined.includes("record low") ||
+      /\baverage\s*\(/.test(joined) ||
+      (joined.includes("source") && joined.includes("named"))
+    ) {
+      continue;
+    }
+
+    // Actual activity row (first cell may be blank or merged)
+    if (/actual activity/i.test(rawCells[0]) || /actual activity/i.test(rawCells[1])) {
+      const labelIdx = /actual activity/i.test(rawCells[0]) ? 0 : 1;
+      for (let i = labelIdx + 1; i < rawCells.length; i += 1) {
+        const val = parseForecastNumberOrRange(rawCells[i]);
+        if (val !== null) {
+          actual = Math.round(val);
+          break;
+        }
+      }
+      continue;
+    }
+
+    if (rawCells.length < 3) continue;
+    const agencyRaw = rawCells[0].replace(/[*†]/g, "").trim();
+    if (!agencyRaw) continue;
+    const namedStorms = parseForecastNumberOrRange(rawCells[2]);
+    if (namedStorms === null) continue;
+
+    const dateMsRaw = Date.parse(rawCells[1]);
+    const dateMs = Number.isFinite(dateMsRaw) ? dateMsRaw : null;
+    const key = agencyRaw.toUpperCase();
+    const candidate: AgencyEntry = { agency: key, dateMs, order: order++, namedStorms };
+
+    const prev = latestByAgency.get(key);
+    if (!prev) {
+      latestByAgency.set(key, candidate);
+    } else if (dateMs !== null && prev.dateMs !== null) {
+      if (dateMs >= prev.dateMs) latestByAgency.set(key, candidate);
+    } else if (dateMs !== null && prev.dateMs === null) {
+      latestByAgency.set(key, candidate);
+    } else if (dateMs === null && prev.dateMs === null && candidate.order > prev.order) {
+      latestByAgency.set(key, candidate);
+    }
+  }
+
+  const allEntries = Array.from(latestByAgency.values());
+  if (allEntries.length === 0) return null;
+
+  const validDates = allEntries.map((e) => e.dateMs).filter((d): d is number => d !== null);
+  let activeEntries = allEntries;
+  if (validDates.length > 0) {
+    const maxDateMs = Math.max(...validDates);
+    const ninetyDaysMs = 90 * 86_400_000;
+    activeEntries = allEntries.filter((e) => e.dateMs === null || maxDateMs - e.dateMs <= ninetyDaysMs);
+    if (activeEntries.length === 0) activeEntries = allEntries;
+  }
+
+  const sortedVals = activeEntries.map((e) => e.namedStorms).sort((a, b) => a - b);
+  const mid = Math.floor(sortedVals.length / 2);
+  const median =
+    sortedVals.length % 2 === 1
+      ? sortedVals[mid]
+      : (sortedVals[mid - 1] + sortedVals[mid]) / 2;
+
+  const forecast = Math.round(actual !== null && actual > median ? actual : median);
+  return { forecast, actual, sourceCount: activeEntries.length };
+}
+
+// ============================================================
 // Live Fetch Helpers (fault-isolated with 8s timeout)
 // ============================================================
 
@@ -632,6 +1022,54 @@ export async function runOracleRefresh(
           eventHeadline = `SpaceX Launches: ${count}`;
           eventMessage = `Q${row.sort_order} SpaceX completed ${season} orbital launch count updated to ${count}.`;
           eventFingerprint = `val:${row.id}:${newStr}`;
+        }
+      } else if (row.source_type === "kalshi_numeric_forecast") {
+        if (!cfg.ticker) throw new Error("Missing Kalshi event ticker");
+        const data = await fetchJson(
+          `https://api.elections.kalshi.com/trade-api/v2/events/${encodeURIComponent(cfg.ticker)}?with_nested_markets=true`
+        );
+        const val = parseKalshiNumericForecast(data);
+        if (val === null) throw new Error("Could not compute Kalshi numeric forecast");
+        const newStr = String(val);
+        const prevNum = Number(row.current_value);
+        newCurrentValue = newStr;
+        if (
+          !Number.isFinite(prevNum) ||
+          prevNum <= 0 ||
+          Math.abs(val - prevNum) / Math.max(1, prevNum) >= 0.02 ||
+          Math.abs(val - prevNum) >= 2
+        ) {
+          eventHeadline = `${row.title}: ~${val.toLocaleString("en-US")}`;
+          eventMessage = `Q${row.sort_order} Kalshi full-year forecast updated to ${val.toLocaleString("en-US")}.`;
+          eventFingerprint = `val:${row.id}:${dayBucket}:${newStr}`;
+        }
+      } else if (row.source_type === "polymarket_numeric_forecast") {
+        if (!cfg.slug) throw new Error("Missing Polymarket event slug");
+        const data = await fetchJson(
+          `https://gamma-api.polymarket.com/events/slug/${encodeURIComponent(cfg.slug)}`
+        );
+        const val = parsePolymarketNumericForecast(data);
+        if (val === null) throw new Error("Could not compute Polymarket numeric forecast");
+        const newStr = String(val);
+        newCurrentValue = newStr;
+        if (row.current_value !== newStr) {
+          eventHeadline = `${row.title}: ~${val.toLocaleString("en-US")}`;
+          eventMessage = `Q${row.sort_order} Polymarket full-year forecast updated to ${val.toLocaleString("en-US")}.`;
+          eventFingerprint = `val:${row.id}:${dayBucket}:${newStr}`;
+        }
+      } else if (row.source_type === "hurricane_forecast") {
+        const wikiPage = cfg.wikiPage || `${season}_Atlantic_hurricane_season`;
+        const data = await fetchJson(
+          `https://en.wikipedia.org/w/api.php?action=parse&page=${encodeURIComponent(wikiPage)}&prop=wikitext&format=json`
+        );
+        const parsed = parseWikipediaHurricaneForecast(data);
+        if (!parsed) throw new Error("Could not parse seasonal hurricane forecast table");
+        const newStr = String(parsed.forecast);
+        newCurrentValue = newStr;
+        if (row.current_value !== newStr) {
+          eventHeadline = `${row.title}: ~${parsed.forecast}`;
+          eventMessage = `Q${row.sort_order} seasonal forecast consensus (${parsed.sourceCount} source${parsed.sourceCount === 1 ? "" : "s"}) updated to ${parsed.forecast} named storms${parsed.actual !== null ? ` (${parsed.actual} formed so far)` : ""}.`;
+          eventFingerprint = `val:${row.id}:${dayBucket}:${newStr}`;
         }
       } else if (row.source_type === "artemis3_date") {
         const data = await fetchJson(

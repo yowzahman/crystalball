@@ -15,10 +15,21 @@ export type SourceType =
   | "usd_cop"
   | "usgs_m7"
   | "spacex_launches"
+  | "kalshi_numeric_forecast"
+  | "polymarket_numeric_forecast"
+  | "hurricane_forecast"
   | "artemis3_date"
   | "polymarket_event"
   | "kalshi_market"
   | "kalshi_event";
+
+export function isForecastSourceType(sourceType: SourceType): boolean {
+  return (
+    sourceType === "kalshi_numeric_forecast" ||
+    sourceType === "polymarket_numeric_forecast" ||
+    sourceType === "hurricane_forecast"
+  );
+}
 
 export const DEFAULT_CONFIDENCE_POINTS: readonly number[] = [1, 2, 3, 4, 5, 7, 10, 12, 15, 20];
 
@@ -46,6 +57,7 @@ export interface SourceConfig {
   slug?: string;
   ticker?: string;
   matchHint?: string;
+  wikiPage?: string;
 }
 
 export interface SeasonSettings {

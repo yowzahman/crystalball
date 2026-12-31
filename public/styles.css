@@ -1924,6 +1924,101 @@ dialog.cb-dialog::backdrop {
   color: var(--text-muted);
 }
 
+/* ==================== Chart-free Questions & Odds Reference Cards ==================== */
+[id^="picks-q-"] {
+  scroll-margin-top: 112px;
+}
+
+.q-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  flex-wrap: wrap;
+  flex-shrink: 0;
+}
+
+.q-odds-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.48rem;
+  margin-top: 0.15rem;
+}
+
+.q-odds-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.38rem 0.72rem;
+  border-radius: 999px;
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-2);
+  color: var(--text-secondary);
+  font-size: 0.84rem;
+  font-weight: 500;
+}
+
+.q-odds-pill.is-leader {
+  background: var(--sky-soft);
+  border-color: rgba(3, 105, 161, 0.32);
+  color: #0c4a6e;
+  font-weight: 600;
+}
+
+.q-odds-pill.is-winner {
+  background: var(--emerald-soft);
+  border-color: rgba(4, 120, 87, 0.38);
+  color: #065f46;
+  font-weight: 700;
+}
+
+.q-odds-pill-pct {
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1;
+  color: var(--sky);
+}
+
+.q-odds-pill.is-winner .q-odds-pill-pct {
+  color: var(--emerald);
+}
+
+.q-meta-strip {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  padding: 0.62rem 0.85rem;
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  border: 1px solid var(--border-subtle);
+  font-size: 0.85rem;
+  color: var(--text-secondary);
+}
+
+.q-meta-readout {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.42rem;
+  margin-right: 0.35rem;
+}
+
+.q-meta-readout strong {
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1;
+}
+
+.q-criteria-note {
+  margin: 0.65rem 0 0;
+  font-size: 0.82rem;
+  line-height: 1.5;
+  color: var(--text-muted);
+}
+
+.q-criteria-note strong {
+  color: var(--text-secondary);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .ticker-track { animation: none; }
   .pulse-dot { animation: none; }

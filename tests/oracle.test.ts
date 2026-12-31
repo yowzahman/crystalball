@@ -6,10 +6,13 @@ import {
   parseDatosGovTrm,
   parseKalshiEventProbs,
   parseKalshiMarketProb,
+  parseKalshiNumericForecast,
   parseOpenErApiRate,
   parsePolymarketEventProbs,
+  parsePolymarketNumericForecast,
   parseSpaceXLaunchCount,
   parseUsgsCount,
+  parseWikipediaHurricaneForecast,
 } from "../src/oracle";
 
 describe("oracle parsers", () => {
@@ -160,5 +163,213 @@ describe("oracle parsers", () => {
       "Before Jan 1, 2028"
     );
     expect(nested).toEqual({ Yes: 0.6, No: 0.4 });
+  });
+});
+
+describe("external full-year forecast parsers", () => {
+  it("computes Kalshi survival median for SpaceX launches, noisy Measles strikes, settled markets, and boundaries", () => {
+    const spacex = parseKalshiNumericForecast({
+      markets: [
+        { floor_strike: 115, cap_strike: null, yes_bid_dollars: "0.76", yes_ask_dollars: "0.82" },
+        { floor_strike: 125, cap_strike: null, yes_bid_dollars: "0.64", yes_ask_dollars: "0.66" },
+        { floor_strike: 135, cap_strike: null, yes_bid_dollars: "0.58", yes_ask_dollars: "0.63" },
+        { floor_strike: 145, cap_strike: null, yes_bid_dollars: "0.44", yes_ask_dollars: "0.47" },
+        { floor_strike: 155, cap_strike: null, yes_bid_dollars: "0.29", yes_ask_dollars: "0.30" },
+      ],
+    });
+    expect(spacex).toBe(142);
+
+    const measles = parseKalshiNumericForecast({
+      event: {
+        markets: [
+          { floor_strike: 14000, cap_strike: null, yes_bid_dollars: "0.65", yes_ask_dollars: "0.75" }, // 0.70
+          { floor_strike: 16000, cap_strike: null, yes_bid_dollars: "0.54", yes_ask_dollars: "0.61" }, // 0.575
+          { floor_strike: 18000, cap_strike: null, yes_bid_dollars: "0.51", yes_ask_dollars: "0.64" }, // 0.575
+          { floor_strike: 20000, cap_strike: null, yes_bid_dollars: "0.44", yes_ask_dollars: "0.47" }, // 0.455
+          { floor_strike: 22000, cap_strike: null, yes_bid_dollars: "0.37", yes_ask_dollars: "0.43" }, // 0.40
+          { floor_strike: 24000, cap_strike: null, yes_bid_dollars: "0.38", yes_ask_dollars: "0.46" }, // 0.42 (noise)
+        ],
+      },
+    });
+    expect(measles).toBe(19250);
+
+    // Settled markets using result field
+    const settled = parseKalshiNumericForecast({
+      markets: [
+        { floor_strike: 100, cap_strike: null, result: "yes" },
+        { floor_strike: 110, cap_strike: null, result: "yes" },
+        { floor_strike: 120, cap_strike: null, result: "no" },
+      ],
+    });
+    expect(settled).toBe(115);
+
+    // Boundary cases: all > 0.5 and all < 0.5
+    expect(
+      parseKalshiNumericForecast({
+        markets: [
+          { floor_strike: 10, cap_strike: null, yes_bid_dollars: "0.80", yes_ask_dollars: "0.84" },
+          { floor_strike: 20, cap_strike: null, yes_bid_dollars: "0.60", yes_ask_dollars: "0.64" },
+        ],
+      })
+    ).toBe(20);
+    expect(
+      parseKalshiNumericForecast({
+        markets: [
+          { floor_strike: 10, cap_strike: null, yes_bid_dollars: "0.20", yes_ask_dollars: "0.30" },
+        ],
+      })
+    ).toBe(7);
+  });
+
+  it("computes Polymarket numeric forecasts for disjoint buckets, cumulative thresholds, and resolved winners", () => {
+    const quakes = parsePolymarketNumericForecast({
+      markets: [
+        { groupItemTitle: "<5", outcomePrices: '["0.145","0.855"]', bestBid: 0.03, bestAsk: 0.26 },
+        { groupItemTitle: "5-7", outcomePrices: '["0.33","0.67"]', bestBid: 0.03, bestAsk: 0.63 },
+        { groupItemTitle: "8-10", outcomePrices: '["0.38","0.62"]', bestBid: 0.08, bestAsk: 0.68 },
+        { groupItemTitle: "11-13", outcomePrices: '["0.385","0.615"]', bestBid: 0.03, bestAsk: 0.74 },
+        { groupItemTitle: "14-16", outcomePrices: '["0.51","0.49"]', bestBid: 0.21, bestAsk: 0.81 },
+        { groupItemTitle: "17-19", outcomePrices: '["0.385","0.615"]', bestBid: 0.03, bestAsk: 0.74 },
+        { groupItemTitle: "20+", outcomePrices: '["0.34","0.66"]', bestBid: null, bestAsk: 0.68 },
+      ],
+    });
+    expect(quakes).toBe(13);
+
+    const cumulative = parsePolymarketNumericForecast({
+      markets: [
+        { groupItemTitle: "↑1k", outcomePrices: '["0.95","0.05"]', closed: false },
+        { groupItemTitle: "↑3.5k", outcomePrices: '["0.80","0.20"]', closed: false },
+        { groupItemTitle: "↑6k", outcomePrices: '["0.60","0.40"]', closed: false },
+        { groupItemTitle: "↑8k", outcomePrices: '["0.40","0.60"]', closed: false },
+      ],
+    });
+    expect(cumulative).toBe(7000);
+
+    const resolved = parsePolymarketNumericForecast({
+      markets: [
+        { groupItemTitle: "11-13", outcomePrices: '["0","1"]', closed: true },
+        { groupItemTitle: "14-16", outcomePrices: '["1","0"]', closed: true },
+        { groupItemTitle: "17-19", outcomePrices: '["0","1"]', closed: true },
+      ],
+    });
+    expect(resolved).toBe(15);
+  });
+
+  it("parses Wikipedia seasonal hurricane forecast tables without letting actual=0 override forecasts", () => {
+    const wiki2027 = parseWikipediaHurricaneForecast({
+      parse: {
+        wikitext: {
+          "*": `== Seasonal forecasts ==
+{| class="toccolours"
+|-
+|align="center"|'''Source'''
+|align="center"|'''Date'''
+|align="center"|'''Named storms'''
+|align="center"|'''Hurricanes'''
+|align="center"|'''Major'''
+|align="center"|'''Ref'''
+|-
+|align="center" colspan="2"|''Average (1991–2020)'' || 14.4 || 7.2 || 3.2 ||<ref name="bg">{{cite web|title=bg|url=https://example.com}}</ref>
+|-
+|align="center" colspan="2"|''Record high activity''
+|[[2020|30]]
+|15
+|7
+|<ref name="rh"/>
+|-
+| colspan="6" style="text-align:center;"| <hr/>
+|-
+|align="left" |TSR
+|align="left" |December 16, 2026
+|16
+|8
+|4
+||<ref name="tsr">{{cite web |title=TSR |url=https://example.com}}</ref>
+|-
+|
+|align="left"|'''Actual activity'''
+|0
+|0
+|0
+|}`,
+        },
+      },
+    });
+    expect(wiki2027).toEqual({ forecast: 16, actual: 0, sourceCount: 1 });
+
+    const wiki2026 = parseWikipediaHurricaneForecast({
+      parse: {
+        wikitext: {
+          "*": `== Seasonal forecasts ==
+{| class="toccolours"
+|-
+|align="left" |TSR
+|align="left" |December 11, 2025
+|14
+|7
+|3
+|<ref>{{cite web|a=1|b=2}}</ref>
+|-
+|align="left" |CSU
+|align="left" |April 9, 2026
+|13
+|6
+|2
+|<ref>{{cite web|a=1}}</ref>
+|-
+|align="left" |UKMO*
+|align="left" |May 28, 2026
+|9
+|5
+|2
+|<ref/>
+|-
+|align="left" |UA
+|align="left" |June 14, 2026
+|13
+|5
+|3
+|<ref/>
+|-
+|align="left" |CSU
+|align="left" |July 8, 2026
+|9
+|4
+|1
+|<ref/>
+|-
+|align="left" |NOAA
+|align="left" |August 6, 2026
+|7–13
+|2–6
+|0–2
+|<ref/>
+|-
+|
+|align="left"|'''Actual activity'''
+|10
+|1
+|1
+|}`,
+        },
+      },
+    });
+    expect(wiki2026).toEqual({ forecast: 10, actual: 10, sourceCount: 4 });
+
+    // Late-season actual exceeding forecast median floors at actual
+    const exceeded = parseWikipediaHurricaneForecast({
+      parse: {
+        wikitext: {
+          "*": `== Seasonal forecasts ==
+{|
+|-
+| TSR || June 1, 2027 || 12 || 6 || 3
+|-
+| || '''Actual activity''' || 18 || 9 || 4
+|}`,
+        },
+      },
+    });
+    expect(exceeded).toEqual({ forecast: 18, actual: 18, sourceCount: 1 });
   });
 });
