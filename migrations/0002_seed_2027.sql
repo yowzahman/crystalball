@@ -218,7 +218,7 @@ INSERT OR IGNORE INTO questions (
   'Kalshi AGI-before-Oct-2027 market trades near ~42–48% entering the year.',
   'Mirrors Kalshi''s KXAGICO-COMP settlement criteria (or consensus of major labs / independent evaluation panels before Dec 31, 2027).',
   'Kalshi', 'https://kalshi.com/markets/kxagico/will-any-company-achieve-agi-before-date/kxagico-comp',
-  'kalshi_event', '{"ticker":"KXAGICO-COMP","matchHint":"2027"}',
+  'kalshi_event', '{"ticker":"KXAGICO-COMP","matchHint":"Before Jan 1, 2028"}',
   'open', NULL, '{"Yes":0.42,"No":0.58}'
 ),
 (
@@ -280,7 +280,7 @@ INSERT OR IGNORE INTO questions (
   'Late Dec 2026 Kalshi odds: ~87% Yes (following 2026''s record warmth).',
   'Resolves Yes if NASA''s annual Land-Ocean Temperature Index (GISTEMP) release for 2027 reports a higher global temperature anomaly than every prior year on record.',
   'Kalshi / NASA', 'https://kalshi.com/markets/kxgtemp/hottest-year-ever/kxgtemp-2027',
-  'kalshi_market', '{"ticker":"KXGTEMP-2027"}',
+  'kalshi_event', '{"ticker":"KXGTEMP-2027"}',
   'open', NULL, '{"Yes":0.87,"No":0.13}'
 );
 

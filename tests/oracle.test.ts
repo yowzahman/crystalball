@@ -94,5 +94,21 @@ describe("oracle parsers", () => {
       "Before 2028"
     );
     expect(ev).toEqual({ Yes: 0.23, No: 0.77 });
+
+    const nested = parseKalshiEventProbs(
+      {
+        markets: [],
+        event: {
+          markets: [
+            { ticker: "KXAGICO-COMP-26Q4", yes_sub_title: "Before Jan 1, 2027", yes_bid_dollars: "0.00", yes_ask_dollars: "0.01" },
+            { ticker: "KXAGICO-COMP-27Q4", yes_sub_title: "Before Jan 1, 2028", yes_bid_dollars: "0.58", yes_ask_dollars: "0.61" },
+          ],
+        },
+      },
+      ["Yes", "No"],
+      "yes_no",
+      "Before Jan 1, 2028"
+    );
+    expect(nested).toEqual({ Yes: 0.6, No: 0.4 });
   });
 });

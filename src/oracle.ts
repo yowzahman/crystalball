@@ -296,11 +296,12 @@ export function parseKalshiEventProbs(
 ): Record<string, number> | null {
   if (!payload || typeof payload !== "object") return null;
   const obj = payload as { markets?: unknown; event?: { markets?: unknown } };
-  const markets = Array.isArray(obj.markets)
-    ? obj.markets
-    : Array.isArray(obj.event?.markets)
-      ? obj.event!.markets
-      : [];
+  const markets =
+    Array.isArray(obj.markets) && obj.markets.length > 0
+      ? obj.markets
+      : Array.isArray(obj.event?.markets)
+        ? obj.event!.markets
+        : [];
   if (markets.length === 0) return null;
 
   if (questionType === "yes_no") {
@@ -468,7 +469,21 @@ export async function runOracleRefresh(
       } catch (err) {
         console.error(
           JSON.stringify({
-            msg: "oracle_coinbase_fallback_failed",
+            msg: "oracle_coinbase_btc_fallback_failed",
+            season,
+            error: err instanceof Error ? err.message : String(err),
+          })
+        );
+      }
+    }
+    if (coinGeckoPrices.gold === null) {
+      try {
+        const cbGold = await fetchJson("https://api.coinbase.com/v2/prices/PAXG-USD/spot");
+        coinGeckoPrices.gold = parseCoinbaseSpot(cbGold);
+      } catch (err) {
+        console.error(
+          JSON.stringify({
+            msg: "oracle_coinbase_gold_fallback_failed",
             season,
             error: err instanceof Error ? err.message : String(err),
           })
@@ -522,7 +537,7 @@ export async function runOracleRefresh(
         }
       } else if (row.source_type === "usgs_m7") {
         const data = await fetchJson(
-          `https://earthquake.usgs.gov/fdsnws/event/1/count?starttime=${season}-01-01&endtime=${season}-12-31&minmagnitude=7.0`
+          `https://earthquake.usgs.gov/fdsnws/event/1/count?format=geojson&starttime=${season}-01-01&endtime=${season}-12-31&minmagnitude=7.0`
         );
         const count = parseUsgsCount(data);
         if (count === null) throw new Error("Invalid USGS count response");
@@ -535,7 +550,7 @@ export async function runOracleRefresh(
         }
       } else if (row.source_type === "spacex_launches") {
         const data = await fetchJson(
-          `https://ll.thespacedevs.com/2.2.0/launch/?lsp__name=SpaceX&window_start__gte=${season}-01-01T00:00:00Z&window_start__lte=${season}-12-31T23:59:59Z&status=3,4,7&limit=1`
+          `https://lldev.thespacedevs.com/2.2.0/launch/?lsp__name=SpaceX&net__gte=${season}-01-01T00:00:00Z&net__lte=${season}-12-31T23:59:59Z&status=3&limit=1`
         );
         const count = parseSpaceXLaunchCount(data);
         if (count === null) throw new Error("Invalid Launch Library SpaceX response");
@@ -548,7 +563,7 @@ export async function runOracleRefresh(
         }
       } else if (row.source_type === "artemis3_date") {
         const data = await fetchJson(
-          "https://ll.thespacedevs.com/2.2.0/launch/?search=Artemis%20III&limit=5"
+          "https://lldev.thespacedevs.com/2.2.0/launch/?search=Artemis%20III&limit=5"
         );
         const dt = parseArtemis3Date(data, season);
         if (dt === null) throw new Error("Artemis III launch date not found");
