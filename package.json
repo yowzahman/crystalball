@@ -1,0 +1,21 @@
+{
+  "name": "crystalball",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Crystal Ball 2027 — Multi-year Predictions Pool, Entry Portal, and Automated Live Oracle on Cloudflare Workers",
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "types": "wrangler types",
+    "test": "vitest run",
+    "db:migrate:local": "wrangler d1 migrations apply crystalball-db --local",
+    "db:migrate:remote": "wrangler d1 migrations apply crystalball-db --remote"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261217.1",
+    "typescript": "^5.9.3",
+    "vitest": "^3.2.4",
+    "wrangler": "^4.177.0"
+  }
+}
