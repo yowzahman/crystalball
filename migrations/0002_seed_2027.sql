@@ -99,14 +99,14 @@ INSERT OR IGNORE INTO questions (
 ),
 (
   '2027-q07', 2027, 7,
-  'Star Wars: Starfighter — Metacritic Metascore',
-  'What will the official Metacritic Metascore (0–100) be for Star Wars: Starfighter right after its wide release?',
+  'The Thomas Crown Affair — Metacritic Metascore',
+  'What will the official Metacritic Metascore (0–100) be for The Thomas Crown Affair right after its wide release?',
   'Pop Culture', 'numeric', NULL,
   'integer', 'Metascore (0–100)', 0, 100, '[15,10,5]',
   'abs', 1, 5,
-  'Scheduled U.S. wide release: May 28, 2027. Standalone live-action Star Wars blockbuster starring Ryan Gosling and Amy Adams, directed by Shawn Levy.',
+  'Scheduled U.S. wide release: March 5, 2027 (Amazon MGM). Directed by and starring Michael B. Jordan alongside Kenneth Branagh, Adria Arjona, and Lily Gladstone.',
   'Official Metacritic Metascore (critic score, 0–100) recorded at 10:00 AM ET on the Monday following wide U.S. theatrical release (if delayed past 2027, question is voided). Bullseye +5 pts within ±1 point.',
-  'Metacritic', 'https://www.metacritic.com/movie/star-wars-starfighter/', 'manual', NULL,
+  'Metacritic', 'https://www.metacritic.com/movie/the-thomas-crown-affair-2027/', 'manual', NULL,
   'open', NULL, NULL
 ),
 (
@@ -224,15 +224,16 @@ INSERT OR IGNORE INTO questions (
 ),
 (
   '2027-q16', 2027, 16,
-  'Open-Source AI Model #1 on Text Arena?',
-  'Will an open-weights/open-source AI model hold the #1 spot on the Text Arena (LMSYS/Chatbot Arena) leaderboard at the end of 2027?',
-  'Tech & AI', 'yes_no', '["Yes","No"]',
+  'Will Cuba''s Regime Fall in 2027?',
+  'Will the Communist Party of Cuba (PCC) lose governing control of Cuba before January 1, 2028?',
+  'Latin America', 'yes_no', '["Yes","No"]',
   NULL, NULL, NULL, NULL, '[15,10,5]',
   'none', 0, 0,
-  'Dec 30, 2026 Polymarket traders priced this at ~12% probability.',
-  'Resolves Yes if the #1 ranked model on the official Text Arena / Chatbot Arena overall leaderboard on December 31, 2027 has publicly released downloadable model weights under an open license.',
-  'Polymarket / LMArena', 'https://lmarena.ai/', 'manual', NULL,
-  'open', NULL, '{"Yes":0.12,"No":0.88}'
+  'Dec 31, 2026 Polymarket odds: ~37% Yes / ~63% No ($6M volume).',
+  'Resolves Yes if the Communist Party of Cuba (PCC) ceases to exercise de facto governing control over Cuba on or before December 31, 2027 (per Polymarket resolution criteria).',
+  'Polymarket', 'https://polymarket.com/event/cuban-regime-falls-in-2026',
+  'polymarket_event', '{"slug":"cuban-regime-falls-in-2026","matchHint":"December 31, 2027"}',
+  'open', NULL, '{"Yes":0.37,"No":0.63}'
 ),
 (
   '2027-q17', 2027, 17,
