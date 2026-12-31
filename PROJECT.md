@@ -15,6 +15,7 @@ Multi-year Predictions Pool, Entry Portal, Live Projected Leaderboard, and Autom
 - `migrations/0002_seed_2027.sql` — 2027 season settings (Jan 7, 2027 11:59:59 PM COT deadline, `locks_per_player = 0`) and expat-tailored 20-question slate.
 - `migrations/0003_update_2027_slate_and_scoring.sql` — Idempotent migration updating existing 2027 D1 databases to the new slate and scoring scheme.
 - `migrations/0004_update_q7_q16.sql` — Idempotent migration updating Q7 (*The Thomas Crown Affair* Metacritic) and Q16 (*Will Cuba's Regime Fall in 2027?*, live Polymarket).
+- `migrations/0005_update_q3_link.sql` — Idempotent migration pointing Q3's source link directly to Google Finance's live USD/COP quote page (Oracle still fetches official TRM).
 - `tests/scoring.test.ts` — Scoring engine unit tests.
 - `tests/validation.test.ts` — Entry and auto-save draft validation tests.
 - `tests/oracle.test.ts` — External market/feed parser unit tests (including TRM, OpenER, Polymarket `matchHint`, and catch-all buckets).

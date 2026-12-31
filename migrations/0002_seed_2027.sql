@@ -58,7 +58,7 @@ INSERT OR IGNORE INTO questions (
   'percent', 1, 5,
   'Dec 31, 2026 official TRM: 3,466.66 COP per USD (2026 ranged roughly 3,040–3,800 COP).',
   'Official Colombian TRM (Tasa Representativa del Mercado) published by Banco de la República / Superintendencia Financiera for December 31, 2027 (datos.gov.co TRM feed). Bullseye +5 pts within ±1%.',
-  'Banco de la República (TRM)', 'https://www.datos.gov.co/Econom-a-y-Finanzas/Tasa-de-Cambio-Representativa-del-Mercado-TRM/32sa-8pi3', 'usd_cop', NULL,
+  'Google Finance (USD/COP)', 'https://www.google.com/finance/quote/USD-COP', 'usd_cop', NULL,
   'open', '3466.66', NULL
 ),
 (
