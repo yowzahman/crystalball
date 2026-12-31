@@ -1,4 +1,5 @@
 import {
+  getAllowedConfidencePoints,
   isCategoricalType,
   parseIsoDateUtcMs,
   type PlayerAnswer,
@@ -21,7 +22,9 @@ export function slugifyPlayerName(name: string): string {
     .replace(/^-+|-+$/g, "");
 }
 
-export function validatePlayerName(rawName: unknown): { ok: true; name: string; slug: string } | { ok: false; error: string } {
+export function validatePlayerName(
+  rawName: unknown
+): { ok: true; name: string; slug: string } | { ok: false; error: string } {
   if (typeof rawName !== "string") {
     return { ok: false, error: "Player name is required." };
   }
@@ -39,8 +42,8 @@ export function validatePlayerName(rawName: unknown): { ok: true; name: string; 
 export function validateEntryPayload(
   questions: Question[],
   rawAnswers: unknown,
-  locksPerPlayer: number,
-  isDraftOnly: boolean
+  isDraftOnly: boolean,
+  configuredConfidencePoints?: number[]
 ): ValidationResult {
   const errors: string[] = [];
   const sanitizedAnswers: Record<string, PlayerAnswer> = {};
@@ -57,10 +60,14 @@ export function validateEntryPayload(
   const input = rawAnswers as Record<string, unknown>;
   const activeQuestions = questions.filter((q) => q.status !== "void");
   const categoricalQuestions = activeQuestions.filter((q) => isCategoricalType(q.questionType));
-  const maxConfidence = categoricalQuestions.length;
+  const allowedPoints = getAllowedConfidencePoints(
+    categoricalQuestions.length,
+    configuredConfidencePoints
+  );
+  const allowedSet = new Set(allowedPoints);
+  const allowedLabel = allowedPoints.join(", ");
 
   const usedConfidences = new Map<number, string>();
-  let lockCount = 0;
 
   for (const q of activeQuestions) {
     const rawEntry = input[q.id];
@@ -75,11 +82,7 @@ export function validateEntryPayload(
       continue;
     }
 
-    const ansObj = rawEntry as { value?: unknown; confidence?: unknown; locked?: unknown };
-    const locked = Boolean(ansObj.locked);
-    if (locked) {
-      lockCount += 1;
-    }
+    const ansObj = rawEntry as { value?: unknown; confidence?: unknown };
 
     const hasValue =
       ansObj.value !== undefined &&
@@ -89,22 +92,21 @@ export function validateEntryPayload(
     if (!hasValue) {
       if (!isDraftOnly) {
         errors.push(`Q${q.sortOrder} (${q.title}): an answer is required.`);
-      } else if (locked || ansObj.confidence !== undefined) {
-        const draftPartial: PlayerAnswer = { value: "", locked };
-        if (typeof ansObj.confidence === "number" && Number.isInteger(ansObj.confidence)) {
-          if (isCategoricalType(q.questionType)) {
-            if (ansObj.confidence < 1 || ansObj.confidence > maxConfidence) {
-              errors.push(
-                `Q${q.sortOrder}: confidence must be between 1 and ${maxConfidence}.`
-              );
-            } else if (usedConfidences.has(ansObj.confidence)) {
-              errors.push(
-                `Confidence ${ansObj.confidence} is assigned more than once.`
-              );
-            } else {
-              usedConfidences.set(ansObj.confidence, q.id);
-              draftPartial.confidence = ansObj.confidence;
-            }
+      } else if (ansObj.confidence !== undefined && ansObj.confidence !== null && ansObj.confidence !== "") {
+        const draftPartial: PlayerAnswer = { value: "" };
+        if (isCategoricalType(q.questionType)) {
+          const confNum = Number(ansObj.confidence);
+          if (!Number.isFinite(confNum) || !allowedSet.has(confNum)) {
+            errors.push(
+              `Q${q.sortOrder} (${q.title}): confidence points must be one of ${allowedLabel}.`
+            );
+          } else if (usedConfidences.has(confNum)) {
+            errors.push(
+              `Confidence value ${confNum} pts is assigned more than once.`
+            );
+          } else {
+            usedConfidences.set(confNum, q.id);
+            draftPartial.confidence = confNum;
           }
         }
         sanitizedAnswers[q.id] = draftPartial;
@@ -127,15 +129,15 @@ export function validateEntryPayload(
       let confidence: number | undefined;
       if (ansObj.confidence !== undefined && ansObj.confidence !== null && ansObj.confidence !== "") {
         const confNum = Number(ansObj.confidence);
-        if (!Number.isInteger(confNum) || confNum < 1 || confNum > maxConfidence) {
+        if (!Number.isFinite(confNum) || !allowedSet.has(confNum)) {
           errors.push(
-            `Q${q.sortOrder} (${q.title}): confidence must be a whole number from 1 to ${maxConfidence}.`
+            `Q${q.sortOrder} (${q.title}): confidence points must be one of ${allowedLabel}.`
           );
           continue;
         }
         if (usedConfidences.has(confNum)) {
           errors.push(
-            `Confidence weight ${confNum} is used on multiple questions. Each weight 1–${maxConfidence} must be unique.`
+            `Confidence value ${confNum} pts is used on multiple questions. Assign each value (${allowedLabel}) once.`
           );
           continue;
         }
@@ -143,7 +145,7 @@ export function validateEntryPayload(
         confidence = confNum;
       } else if (!isDraftOnly) {
         errors.push(
-          `Q${q.sortOrder} (${q.title}): assign a unique confidence weight (1–${maxConfidence}).`
+          `Q${q.sortOrder} (${q.title}): assign a unique point value from ${allowedLabel}.`
         );
         continue;
       }
@@ -151,12 +153,11 @@ export function validateEntryPayload(
       sanitizedAnswers[q.id] = {
         value: matchedOpt,
         ...(confidence !== undefined ? { confidence } : {}),
-        locked,
       };
     } else if (q.questionType === "numeric") {
       if (ansObj.confidence !== undefined && ansObj.confidence !== null && ansObj.confidence !== "") {
         errors.push(
-          `Q${q.sortOrder} (${q.title}): numeric questions use Ranked Podium scoring and cannot have a confidence weight.`
+          `Q${q.sortOrder} (${q.title}): numeric questions use Ranked Podium scoring and cannot have a confidence point value.`
         );
         continue;
       }
@@ -176,11 +177,11 @@ export function validateEntryPayload(
         errors.push(`Q${q.sortOrder} (${q.title}): value must be at most ${q.maxValue}.`);
         continue;
       }
-      sanitizedAnswers[q.id] = { value: cleaned, locked };
+      sanitizedAnswers[q.id] = { value: cleaned };
     } else if (q.questionType === "date") {
       if (ansObj.confidence !== undefined && ansObj.confidence !== null && ansObj.confidence !== "") {
         errors.push(
-          `Q${q.sortOrder} (${q.title}): date questions use Ranked Podium scoring and cannot have a confidence weight.`
+          `Q${q.sortOrder} (${q.title}): date questions use Ranked Podium scoring and cannot have a confidence point value.`
         );
         continue;
       }
@@ -189,24 +190,15 @@ export function validateEntryPayload(
         errors.push(`Q${q.sortOrder} (${q.title}): enter a valid date in YYYY-MM-DD format.`);
         continue;
       }
-      sanitizedAnswers[q.id] = { value: dateStr, locked };
+      sanitizedAnswers[q.id] = { value: dateStr };
     }
   }
 
-  if (lockCount > locksPerPlayer) {
-    errors.push(
-      `You selected ${lockCount} Double-Down locks; the maximum allowed is ${locksPerPlayer}.`
-    );
-  }
-
-  if (!isDraftOnly && maxConfidence > 0) {
-    const missing: number[] = [];
-    for (let i = 1; i <= maxConfidence; i++) {
-      if (!usedConfidences.has(i)) missing.push(i);
-    }
+  if (!isDraftOnly && allowedPoints.length > 0) {
+    const missing = allowedPoints.filter((v) => !usedConfidences.has(v));
     if (missing.length > 0 && errors.length === 0) {
       errors.push(
-        `Missing confidence weights: ${missing.join(", ")}. Use each number 1–${maxConfidence} exactly once.`
+        `Missing confidence point values: ${missing.join(", ")}. Use each value (${allowedLabel}) exactly once.`
       );
     }
   }
@@ -219,17 +211,16 @@ export function validateEntryPayload(
       const hasVal = a.value !== undefined && a.value !== null && String(a.value).trim() !== "";
       if (!hasVal) return false;
       if (isCategoricalType(q.questionType)) {
-        return typeof a.confidence === "number" && a.confidence >= 1 && a.confidence <= maxConfidence;
+        return typeof a.confidence === "number" && allowedSet.has(a.confidence);
       }
       return true;
     }) &&
-    usedConfidences.size === maxConfidence &&
-    lockCount <= locksPerPlayer;
+    usedConfidences.size === allowedPoints.length;
 
   return {
     valid: errors.length === 0,
     errors,
     sanitizedAnswers,
-    isComplete: !isDraftOnly && errors.length === 0 ? allAnswered : false,
+    isComplete: errors.length === 0 && allAnswered,
   };
 }

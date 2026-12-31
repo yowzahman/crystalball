@@ -5,18 +5,42 @@ export type NumericFormat =
   | "integer"
   | "decimal"
   | "currency_usd"
+  | "currency_cop"
   | "currency_billions"
   | "percent";
 export type SourceType =
   | "manual"
   | "coingecko_btc"
   | "coingecko_gold"
+  | "usd_cop"
   | "usgs_m7"
   | "spacex_launches"
   | "artemis3_date"
   | "polymarket_event"
   | "kalshi_market"
   | "kalshi_event";
+
+export const DEFAULT_CONFIDENCE_POINTS: readonly number[] = [1, 2, 3, 4, 5, 7, 10, 12, 15, 20];
+
+export function getAllowedConfidencePoints(
+  categoricalCount: number,
+  configured?: number[]
+): number[] {
+  if (categoricalCount <= 0) return [];
+  const base =
+    Array.isArray(configured) && configured.length > 0
+      ? configured
+      : [...DEFAULT_CONFIDENCE_POINTS];
+  if (categoricalCount === base.length) return [...base];
+  if (categoricalCount < base.length) return base.slice(0, categoricalCount);
+  const out = [...base];
+  let next = out[out.length - 1] + 1;
+  while (out.length < categoricalCount) {
+    out.push(next);
+    next += 1;
+  }
+  return out;
+}
 
 export interface SourceConfig {
   slug?: string;
@@ -31,7 +55,7 @@ export interface SeasonSettings {
   status: string;
   entriesLocked: boolean;
   entryDeadlineIso: string;
-  locksPerPlayer: number;
+  confidencePoints?: number[];
 }
 
 export interface Question {
@@ -69,7 +93,6 @@ export interface Question {
 export interface PlayerAnswer {
   value: string | number;
   confidence?: number;
-  locked?: boolean;
 }
 
 export interface PlayerEntry {
@@ -90,7 +113,6 @@ export interface QuestionPlayerScore {
   playerSlug: string;
   rawValue: string | number | null;
   confidence: number | null;
-  locked: boolean;
   distance: number | null;
   distanceLabel: string | null;
   rank: number | null;
@@ -144,9 +166,6 @@ export interface StandingRow {
   bullseyeCount: number;
   correctCategoricalCount: number;
   podiumCount: number;
-  locksUsed: number;
-  lockPointsConfirmed: number;
-  lockPointsEstimated: number;
   perQuestion: Record<string, QuestionPlayerScore>;
 }
 
@@ -288,6 +307,9 @@ function formatDistanceLabel(
   if (question.numericFormat === "currency_usd") {
     return `$${Math.round(distance).toLocaleString("en-US")} off`;
   }
+  if (question.numericFormat === "currency_cop") {
+    return `${Math.round(distance).toLocaleString("en-US")} COP off`;
+  }
   if (question.numericFormat === "currency_billions") {
     return `$${round2(distance).toLocaleString("en-US")}B off`;
   }
@@ -339,9 +361,6 @@ export function computeSeasonScores(
     bullseyeCount: number;
     correctCategoricalCount: number;
     podiumCount: number;
-    locksUsed: number;
-    lockPointsConfirmed: number;
-    lockPointsEstimated: number;
     perQuestion: Record<string, QuestionPlayerScore>;
   }
 
@@ -358,9 +377,6 @@ export function computeSeasonScores(
       bullseyeCount: 0,
       correctCategoricalCount: 0,
       podiumCount: 0,
-      locksUsed: 0,
-      lockPointsConfirmed: 0,
-      lockPointsEstimated: 0,
       perQuestion: {},
     });
   }
@@ -397,8 +413,6 @@ export function computeSeasonScores(
           typeof ans?.confidence === "number" && Number.isFinite(ans.confidence)
             ? ans.confidence
             : null;
-        const locked = Boolean(ans?.locked);
-        const lockMult = locked ? 2 : 1;
 
         if (rawVal) {
           const matchedOpt = q.options.find((o) => normalizeText(o) === normalizeText(rawVal));
@@ -418,7 +432,7 @@ export function computeSeasonScores(
         } else if (q.status === "resolved" && targetValue !== null) {
           isCorrect = normalizeText(rawVal) === normalizeText(targetValue);
           if (isCorrect) {
-            basePoints = round2(confidence * lockMult);
+            basePoints = round2(confidence);
             confirmedPoints = basePoints;
           }
         } else if (q.status === "open") {
@@ -426,14 +440,14 @@ export function computeSeasonScores(
           if (prob !== null) {
             probUsed = prob;
             isEstimated = true;
-            basePoints = round2(prob * confidence * lockMult);
+            basePoints = round2(prob * confidence);
             estimatedPoints = basePoints;
           } else if (targetValue !== null) {
             isEstimated = true;
             const leansMatch = normalizeText(rawVal) === normalizeText(targetValue);
             isCorrect = leansMatch;
             if (leansMatch) {
-              basePoints = round2(confidence * lockMult);
+              basePoints = round2(confidence);
               estimatedPoints = basePoints;
             }
           }
@@ -445,7 +459,6 @@ export function computeSeasonScores(
           playerSlug: entry.playerSlug,
           rawValue: rawVal,
           confidence,
-          locked,
           distance: null,
           distanceLabel: null,
           rank: null,
@@ -471,11 +484,6 @@ export function computeSeasonScores(
         if (q.status === "resolved" && isCorrect === true) {
           acc.correctCategoricalCount += 1;
         }
-        if (locked) {
-          acc.locksUsed += 1;
-          acc.lockPointsConfirmed = round2(acc.lockPointsConfirmed + confirmedPoints);
-          acc.lockPointsEstimated = round2(acc.lockPointsEstimated + estimatedPoints);
-        }
       }
 
       scores.sort(
@@ -498,21 +506,19 @@ export function computeSeasonScores(
       interface RankedCandidate {
         entry: PlayerEntry;
         rawValue: string | number | null;
-        locked: boolean;
         distance: number | null;
       }
 
       const candidates: RankedCandidate[] = [];
       for (const entry of eligibleEntries) {
         const ans = entry.answers[q.id];
-        const locked = Boolean(ans?.locked);
 
         if (q.questionType === "numeric") {
           const guess = parseFiniteNumber(ans?.value);
           if (guess !== null) numericGuesses.push(guess);
           const dist =
             guess !== null && targetNumeric !== null ? Math.abs(guess - targetNumeric) : null;
-          candidates.push({ entry, rawValue: guess, locked, distance: dist });
+          candidates.push({ entry, rawValue: guess, distance: dist });
         } else {
           const rawStr =
             ans?.value !== undefined && ans?.value !== null ? String(ans.value).trim().slice(0, 10) : null;
@@ -525,7 +531,6 @@ export function computeSeasonScores(
           candidates.push({
             entry,
             rawValue: guessMs !== null ? rawStr : null,
-            locked,
             distance: dist,
           });
         }
@@ -553,7 +558,6 @@ export function computeSeasonScores(
 
       for (const c of candidates) {
         const rank = rankByEntry.get(c.entry.id) ?? null;
-        const lockMult = c.locked ? 2 : 1;
         let podiumPlace: number | null = null;
         let podiumAward = 0;
         let bullseyeHit = false;
@@ -562,7 +566,7 @@ export function computeSeasonScores(
         if (rank !== null && (isResolved || isLive)) {
           if (rank >= 1 && rank <= podiumPts.length) {
             podiumPlace = rank;
-            podiumAward = round2(podiumPts[rank - 1] * lockMult);
+            podiumAward = round2(podiumPts[rank - 1]);
           }
           if (c.distance !== null) {
             const numericTargetForBullseye =
@@ -574,7 +578,6 @@ export function computeSeasonScores(
               q.bullseyeTolerance
             );
             if (bullseyeHit) {
-              // Bullseye (+5) is flat and NOT multiplied by Double-Down
               bullseyeAward = round2(q.bullseyePoints);
             }
           }
@@ -590,7 +593,6 @@ export function computeSeasonScores(
           playerSlug: c.entry.playerSlug,
           rawValue: c.rawValue,
           confidence: null,
-          locked: c.locked,
           distance: c.distance !== null ? round2(c.distance) : null,
           distanceLabel: formatDistanceLabel(c.distance, q),
           rank,
@@ -618,11 +620,6 @@ export function computeSeasonScores(
         }
         if (isResolved && podiumPlace !== null) {
           acc.podiumCount += 1;
-        }
-        if (c.locked) {
-          acc.locksUsed += 1;
-          acc.lockPointsConfirmed = round2(acc.lockPointsConfirmed + confirmedPoints);
-          acc.lockPointsEstimated = round2(acc.lockPointsEstimated + estimatedPoints);
         }
       }
 
@@ -694,9 +691,6 @@ export function computeSeasonScores(
     bullseyeCount: acc.bullseyeCount,
     correctCategoricalCount: acc.correctCategoricalCount,
     podiumCount: acc.podiumCount,
-    locksUsed: acc.locksUsed,
-    lockPointsConfirmed: round2(acc.lockPointsConfirmed),
-    lockPointsEstimated: round2(acc.lockPointsEstimated),
     perQuestion: acc.perQuestion,
   }));
 

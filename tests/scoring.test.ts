@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import {
   computeSeasonScores,
   daysBetweenIsoDates,
+  DEFAULT_CONFIDENCE_POINTS,
+  getAllowedConfidencePoints,
   isBullseye,
   type PlayerEntry,
   type Question,
@@ -15,7 +17,7 @@ const settings: SeasonSettings = {
   status: "open",
   entriesLocked: true,
   entryDeadlineIso: "2027-01-07T23:59:59-05:00",
-  locksPerPlayer: 3,
+  confidencePoints: [...DEFAULT_CONFIDENCE_POINTS],
 };
 
 function makeQuestion(overrides: Partial<Question>): Question {
@@ -84,10 +86,16 @@ describe("scoring helpers", () => {
     expect(isBullseye(2, null, "abs", 1)).toBe(false);
     expect(isBullseye(0, 10, "none", 5)).toBe(false);
   });
+
+  it("returns allowed confidence point sets sized to categorical question count", () => {
+    expect(getAllowedConfidencePoints(10)).toEqual([1, 2, 3, 4, 5, 7, 10, 12, 15, 20]);
+    expect(getAllowedConfidencePoints(2)).toEqual([1, 2]);
+    expect(getAllowedConfidencePoints(11)).toEqual([1, 2, 3, 4, 5, 7, 10, 12, 15, 20, 21]);
+  });
 });
 
 describe("computeSeasonScores", () => {
-  it("scores mid-year live BTC estimates, ties (1,1,3), bullseye (flat +5), and 2x Double-Down", () => {
+  it("scores mid-year live BTC and USD/COP TRM estimates, ties (1,1,3), and bullseye (+5)", () => {
     const btc = makeQuestion({
       id: "btc",
       questionType: "numeric",
@@ -98,24 +106,35 @@ describe("computeSeasonScores", () => {
       status: "open",
       currentValue: "100000",
     });
+    const cop = makeQuestion({
+      id: "cop",
+      sortOrder: 2,
+      questionType: "numeric",
+      numericFormat: "currency_cop",
+      bullseyeMode: "percent",
+      bullseyeTolerance: 1,
+      bullseyePoints: 5,
+      status: "open",
+      currentValue: "3500",
+    });
     const entries = [
-      makeEntry("a", "Alice", { btc: { value: 100000, locked: true } }), // exact -> #1 (15*2=30) + bullseye 5 = 35
-      makeEntry("b", "Bob", { btc: { value: 100000, locked: false } }),  // tied #1 (15) + bullseye 5 = 20
-      makeEntry("c", "Cara", { btc: { value: 95000, locked: false } }),  // rank 3 (5) = 5
-      makeEntry("d", "Dan", { btc: { value: 70000, locked: true } }),    // rank 4 (0) = 0
+      makeEntry("a", "Alice", { btc: { value: 100000 }, cop: { value: 3600 } }), // BTC #1 (15+5=20), COP #2 (10)
+      makeEntry("b", "Bob", { btc: { value: 100000 }, cop: { value: 3500 } }),   // BTC tied #1 (15+5=20), COP #1 (15+5=20)
+      makeEntry("c", "Cara", { btc: { value: 95000 }, cop: { value: 3900 } }),   // BTC #3 (5), COP #3 (5)
+      makeEntry("d", "Dan", { btc: { value: 70000 }, cop: { value: 4500 } }),    // 0, 0
     ];
 
-    const res = computeSeasonScores(settings, [btc], entries);
+    const res = computeSeasonScores(settings, [btc, cop], entries);
     expect(res.standingsProjected.map((r) => [r.playerName, r.rank, r.estimatedPoints, r.confirmedPoints])).toEqual([
-      ["Alice", 1, 35, 0],
-      ["Bob", 2, 20, 0],
-      ["Cara", 3, 5, 0],
+      ["Bob", 1, 40, 0],
+      ["Alice", 2, 30, 0],
+      ["Cara", 3, 10, 0],
       ["Dan", 4, 0, 0],
     ]);
-    expect(res.standingsConfirmed.every((r) => r.confirmedPoints === 0)).toBe(true);
     expect(res.questionBreakdowns.btc.scores[0].rank).toBe(1);
     expect(res.questionBreakdowns.btc.scores[1].rank).toBe(1);
     expect(res.questionBreakdowns.btc.scores[2].rank).toBe(3);
+    expect(res.questionBreakdowns.cop.scores[1].distanceLabel).toBe("100 COP off");
   });
 
   it("handles date podiums and ±1 day bullseye on resolved questions", () => {
@@ -129,8 +148,8 @@ describe("computeSeasonScores", () => {
       resolvedValue: "2027-07-15",
     });
     const entries = [
-      makeEntry("a", "Alice", { art: { value: "2027-07-16" } }), // 1d off -> #1 (15) + bullseye 5 = 20
-      makeEntry("b", "Bob", { art: { value: "2027-07-20" } }),   // 5d off -> #2 (10)
+      makeEntry("a", "Alice", { art: { value: "2027-07-16" } }),
+      makeEntry("b", "Bob", { art: { value: "2027-07-20" } }),
     ];
 
     const res = computeSeasonScores(settings, [artemis], entries);
@@ -140,14 +159,14 @@ describe("computeSeasonScores", () => {
     expect(res.standingsConfirmed[1].bullseyeCount).toBe(0);
   });
 
-  it("computes hybrid EV for open categorical questions and exact scores for resolved ones", () => {
+  it("computes hybrid EV for Confidence Point Pool values (20, 15, 7) and exact resolved points", () => {
     const qOpen = makeQuestion({
       id: "yn",
       questionType: "yes_no",
       options: ["Yes", "No"],
       bullseyeMode: "none",
       status: "open",
-      liveProbs: { Yes: 0.66, No: 0.34 },
+      liveProbs: { Yes: 0.62, No: 0.38 },
     });
     const qLean = makeQuestion({
       id: "mc",
@@ -171,23 +190,23 @@ describe("computeSeasonScores", () => {
 
     const entries = [
       makeEntry("a", "Alice", {
-        yn: { value: "Yes", confidence: 10, locked: true }, // 0.66 * 10 * 2 = 13.2 est
-        mc: { value: "A", confidence: 5 },                  // leaning match -> 5 est
-        done: { value: "Yes", confidence: 8, locked: true }, // 8 * 2 = 16 confirmed
+        yn: { value: "Yes", confidence: 20 },  // 0.62 * 20 = 12.4 est
+        mc: { value: "A", confidence: 7 },     // leaning match -> 7 est
+        done: { value: "Yes", confidence: 15 }, // 15 confirmed
       }),
       makeEntry("b", "Bob", {
-        yn: { value: "No", confidence: 10 },                // 0.34 * 10 = 3.4 est
-        mc: { value: "B", confidence: 5 },                  // 0 est
-        done: { value: "No", confidence: 8 },               // 0 confirmed
+        yn: { value: "No", confidence: 20 },   // 0.38 * 20 = 7.6 est
+        mc: { value: "B", confidence: 7 },     // 0 est
+        done: { value: "No", confidence: 15 }, // 0 confirmed
       }),
     ];
 
     const res = computeSeasonScores(settings, [qOpen, qLean, qDone], entries);
     expect(res.standingsProjected[0].playerName).toBe("Alice");
-    expect(res.standingsProjected[0].confirmedPoints).toBe(16);
-    expect(res.standingsProjected[0].estimatedPoints).toBe(18.2);
-    expect(res.standingsProjected[0].projectedTotal).toBe(34.2);
-    expect(res.standingsProjected[1].estimatedPoints).toBe(3.4);
+    expect(res.standingsProjected[0].confirmedPoints).toBe(15);
+    expect(res.standingsProjected[0].estimatedPoints).toBe(19.4);
+    expect(res.standingsProjected[0].projectedTotal).toBe(34.4);
+    expect(res.standingsProjected[1].estimatedPoints).toBe(7.6);
   });
 
   it("excludes secret ballots from public rankings while entries are unlocked", () => {

@@ -1553,16 +1553,266 @@ dialog.cb-dialog::backdrop {
   flex-wrap: wrap;
 }
 
+/* ==================== Dropdown Resume, Auto-Save & Point Pool ==================== */
+.resume-card {
+  padding: 1rem 1.15rem;
+}
+
+.resume-form {
+  display: flex;
+  align-items: flex-end;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+
+.resume-select-wrap {
+  flex: 1;
+  min-width: 240px;
+}
+
+.resume-pw-wrap {
+  flex: 0 1 240px;
+  min-width: 190px;
+}
+
+.cloud-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+
+.cloud-bar-meta {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  flex-wrap: wrap;
+  font-size: 0.9rem;
+  color: var(--text-secondary);
+}
+
+.autosave-banner {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.36rem 0.72rem;
+  border-radius: 999px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  border: 1px solid var(--border-subtle);
+  background: rgba(6, 9, 20, 0.72);
+  color: var(--text-secondary);
+  flex-wrap: wrap;
+}
+
+.autosave-banner.is-saving {
+  border-color: var(--border-gold);
+  background: rgba(245, 196, 81, 0.14);
+  color: #fef3c7;
+}
+
+.autosave-banner.is-saved {
+  border-color: rgba(16, 185, 129, 0.45);
+  background: var(--emerald-soft);
+  color: #a7f3d0;
+}
+
+.autosave-banner.is-needs-name {
+  border-color: var(--border-gold);
+  background: rgba(245, 196, 81, 0.12);
+  color: #fde68a;
+}
+
+.autosave-banner.is-error {
+  border-color: rgba(244, 63, 94, 0.5);
+  background: var(--rose-soft);
+  color: #ffe4e6;
+}
+
+.autosave-retry-btn {
+  border: 1px solid rgba(255, 255, 255, 0.3);
+  background: rgba(6, 9, 20, 0.5);
+  color: inherit;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  padding: 0.18rem 0.55rem;
+  cursor: pointer;
+}
+
+.privacy-status {
+  margin-top: 0.55rem;
+  font-size: 0.78rem;
+  color: var(--text-muted);
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  flex-wrap: wrap;
+}
+
+.privacy-status.is-secret {
+  color: #c7d2fe;
+}
+
+.privacy-status.is-error {
+  color: #fda4af;
+}
+
+.conf-btn {
+  min-width: 36px;
+  padding-inline: 0.45rem;
+  width: auto;
+}
+
+.conf-pip {
+  min-width: 28px;
+  width: auto;
+  padding-inline: 0.35rem;
+}
+
+.conf-selected-badge {
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--gold);
+  margin-left: 0.25rem;
+}
+
+.conf-btn:focus-visible {
+  outline: 2px solid var(--gold);
+  outline-offset: 2px;
+}
+
+/* ==================== Enhanced Numerical Distribution Graphs ==================== */
+.number-line-wrap.compact {
+  padding: 1.35rem 0.45rem 0.35rem;
+}
+
+.number-line-track {
+  margin-block: 1.6rem 1rem;
+}
+
+.nl-bullseye-band {
+  position: absolute;
+  top: -7px;
+  height: 22px;
+  border-radius: 6px;
+  background: rgba(16, 185, 129, 0.18);
+  border: 1px dashed rgba(16, 185, 129, 0.55);
+  z-index: 1;
+  pointer-events: none;
+}
+
+.nl-target-marker.is-resolved .nl-target-line {
+  background: var(--emerald);
+  box-shadow: 0 0 14px var(--emerald);
+}
+
+.nl-target-marker.is-resolved .nl-target-label {
+  background: var(--emerald);
+  color: #052e16;
+}
+
+.nl-target-marker.is-forecast .nl-target-line {
+  background: transparent;
+  border-left: 2px dashed var(--sky);
+  box-shadow: none;
+}
+
+.nl-target-marker.is-forecast .nl-target-label {
+  background: rgba(14, 116, 144, 0.92);
+  color: #e0f2fe;
+  border: 1px solid rgba(56, 189, 248, 0.5);
+}
+
+.nl-player-dot.is-highlighted {
+  width: 28px;
+  height: 28px;
+  background: var(--gold);
+  color: #060914;
+  border-color: #ffffff;
+  box-shadow: 0 0 0 3px rgba(245, 196, 81, 0.48), 0 0 16px rgba(245, 196, 81, 0.6);
+  z-index: 6;
+}
+
+.nl-axis-labels {
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.nl-legend {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  font-size: 0.72rem;
+  color: var(--text-muted);
+  margin-top: 0.35rem;
+}
+
+.nl-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+}
+
+.nl-legend-swatch {
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  display: inline-block;
+}
+
+.picks-opt-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.32rem;
+  margin: -0.1rem 0 0.35rem;
+  padding-left: 0.1rem;
+}
+
+.inline-odds-bar {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  margin-top: 0.35rem;
+  max-width: 340px;
+}
+
+.inline-odds-bar .odds-track {
+  flex: 1;
+  height: 8px;
+}
+
+.odds-bar-head {
+  font-size: 0.72rem;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
 @media (max-width: 720px) {
   .entry-hud {
     top: 0;
     position: relative;
   }
   .odds-bar-row {
-    grid-template-columns: 1fr 50px 44px;
+    grid-template-columns: 1fr 50px 48px;
   }
   .odds-bar-row .odds-track {
     grid-column: 1 / -1;
     order: 4;
+  }
+  .odds-bar-head .odds-head-track {
+    display: none;
+  }
+  .resume-form {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .resume-select-wrap,
+  .resume-pw-wrap {
+    min-width: 0;
+    flex: none;
   }
 }

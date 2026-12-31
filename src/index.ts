@@ -1,6 +1,9 @@
 import { runOracleRefresh } from "./oracle";
 import {
   computeSeasonScores,
+  DEFAULT_CONFIDENCE_POINTS,
+  getAllowedConfidencePoints,
+  isCategoricalType,
   type BullseyeMode,
   type NumericFormat,
   type PlayerAnswer,
@@ -101,7 +104,6 @@ interface OracleRunRow {
 }
 
 const ADMIN_COOKIE = "cb_admin_session";
-const RESUME_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 
 function json(data: unknown, status = 200, extraHeaders?: Record<string, string>): Response {
   return new Response(JSON.stringify(data), {
@@ -135,16 +137,6 @@ function hexToBytes(hex: string): Uint8Array {
     out[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
   }
   return out;
-}
-
-function generateResumeCode(): string {
-  const bytes = new Uint8Array(6);
-  crypto.getRandomValues(bytes);
-  let code = "";
-  for (let i = 0; i < 6; i++) {
-    code += RESUME_ALPHABET[bytes[i] % RESUME_ALPHABET.length];
-  }
-  return code;
 }
 
 async function hashEntryPassword(password: string): Promise<string> {
@@ -270,8 +262,33 @@ function mapSeasonSettings(row: SeasonSettingsRow): SeasonSettings {
     status: row.status,
     entriesLocked: row.entries_locked === 1 || autoLocked,
     entryDeadlineIso: row.entry_deadline_iso,
-    locksPerPlayer: row.locks_per_player,
+    confidencePoints: [...DEFAULT_CONFIDENCE_POINTS],
   };
+}
+
+function countAnsweredQuestions(
+  questions: Question[],
+  answers: Record<string, PlayerAnswer>,
+  confidencePoints?: number[]
+): number {
+  const activeQuestions = questions.filter((q) => q.status !== "void");
+  const catQuestions = activeQuestions.filter((q) => isCategoricalType(q.questionType));
+  const allowedSet = new Set(getAllowedConfidencePoints(catQuestions.length, confidencePoints));
+  let count = 0;
+  for (const q of activeQuestions) {
+    const ans = answers[q.id];
+    if (!ans) continue;
+    const hasVal = ans.value !== undefined && ans.value !== null && String(ans.value).trim() !== "";
+    if (!hasVal) continue;
+    if (isCategoricalType(q.questionType)) {
+      if (typeof ans.confidence === "number" && allowedSet.has(ans.confidence)) {
+        count += 1;
+      }
+    } else {
+      count += 1;
+    }
+  }
+  return count;
 }
 
 function mapQuestion(row: QuestionRow): Question {
@@ -420,9 +437,15 @@ export default {
           includeSecret: false,
         });
 
-        // Strict pre-lock secrecy redaction
+        // Strict pre-lock secrecy redaction (still exposing answeredCount for the dropdown)
         const publicEntries = entryRows.map((row) => {
           const hideAnswers = !settings.entriesLocked && row.is_secret === 1;
+          const parsedAnswers = safeParseJson<Record<string, PlayerAnswer>>(row.answers_json, {});
+          const answeredCount = countAnsweredQuestions(
+            questions,
+            parsedAnswers,
+            settings.confidencePoints
+          );
           return {
             id: row.id,
             season: row.season,
@@ -431,10 +454,9 @@ export default {
             isComplete: row.is_complete === 1,
             isSecret: row.is_secret === 1,
             hasPassword: Boolean(row.password_hash),
+            answeredCount,
             answersRedacted: hideAnswers,
-            answers: hideAnswers
-              ? {}
-              : safeParseJson<Record<string, PlayerAnswer>>(row.answers_json, {}),
+            answers: hideAnswers ? {} : parsedAnswers,
             submittedAt: row.submitted_at,
             updatedAt: row.updated_at,
           };
@@ -459,56 +481,74 @@ export default {
         const body = await readJsonBody(request);
         if (!body) return json({ error: "Invalid JSON body." }, 400);
         const season = Number(body.season ?? defaultSeason);
-        const resumeCode =
-          typeof body.resumeCode === "string" ? body.resumeCode.trim().toUpperCase() : "";
+
+        const settingsRow = await env.DB.prepare(
+          "SELECT * FROM season_settings WHERE season = ?"
+        )
+          .bind(season)
+          .first<SeasonSettingsRow>();
+        if (!settingsRow) return json({ error: `Season ${season} not found.` }, 404);
+        const settings = mapSeasonSettings(settingsRow);
+        if (settings.entriesLocked) {
+          return json(
+            { error: `Entries for ${season} are now locked and can no longer be edited.` },
+            403
+          );
+        }
+
         const playerName =
           typeof body.playerName === "string" ? body.playerName.trim() : "";
-        const password = typeof body.password === "string" ? body.password : "";
+        const password = typeof body.password === "string" ? body.password.trim() : "";
 
-        let row: EntryRow | null = null;
-        if (resumeCode) {
-          row = await env.DB.prepare(
-            "SELECT * FROM entries WHERE season = ? AND resume_code = ?"
-          )
-            .bind(season, resumeCode)
-            .first<EntryRow>();
-          if (!row) {
-            return json({ error: "No entry found for that resume code." }, 404);
-          }
-          if (row.password_hash) {
-            if (!password) {
-              return json(
-                { error: "This entry is password-protected. Please enter your password." },
-                401
-              );
-            }
-            const ok = await verifyEntryPassword(password, row.password_hash);
-            if (!ok) return json({ error: "Incorrect password." }, 401);
-          }
-        } else if (playerName) {
-          const slug = slugifyPlayerName(playerName);
-          row = await env.DB.prepare(
-            "SELECT * FROM entries WHERE season = ? AND player_slug = ?"
-          )
-            .bind(season, slug)
-            .first<EntryRow>();
-          if (!row) {
-            return json({ error: `No entry found for "${playerName}".` }, 404);
-          }
-          if (row.password_hash) {
-            const ok = await verifyEntryPassword(password, row.password_hash);
-            if (!ok) return json({ error: "Incorrect password for that entry." }, 401);
-          } else if (row.is_secret === 1) {
+        if (!playerName) {
+          return json({ error: "Select your player name to load your ballot." }, 400);
+        }
+
+        const slug = slugifyPlayerName(playerName);
+        if (!slug) {
+          return json({ error: "Select a valid player name." }, 400);
+        }
+
+        const row = await env.DB.prepare(
+          "SELECT * FROM entries WHERE season = ? AND player_slug = ?"
+        )
+          .bind(season, slug)
+          .first<EntryRow>();
+        if (!row) {
+          return json({ error: `No saved ballot found for "${playerName}".` }, 404);
+        }
+
+        if (row.password_hash) {
+          if (!password) {
             return json(
-              { error: "Secret entries without a password must be resumed with their 6-character resume code." },
+              {
+                error: `"${row.player_name}" protected this ballot with a password. Enter your password to load it.`,
+                passwordRequired: true,
+              },
               401
             );
           }
-        } else {
-          return json({ error: "Provide a resume code or player name." }, 400);
+          const ok = await verifyEntryPassword(password, row.password_hash);
+          if (!ok) {
+            return json(
+              {
+                error: "Incorrect password for this player's ballot.",
+                passwordRequired: true,
+              },
+              401
+            );
+          }
+        } else if (row.is_secret === 1) {
+          return json(
+            {
+              error: "This secret ballot requires commissioner assistance to unlock.",
+            },
+            401
+          );
         }
 
         return json({
+          ok: true,
           entry: {
             id: row.id,
             season: row.season,
@@ -518,7 +558,6 @@ export default {
             isComplete: row.is_complete === 1,
             isSecret: row.is_secret === 1,
             hasPassword: Boolean(row.password_hash),
-            resumeCode: row.resume_code,
             submittedAt: row.submitted_at,
             updatedAt: row.updated_at,
           },
@@ -529,6 +568,11 @@ export default {
         const isDraftOnly = pathname === "/api/entries/draft";
         const body = await readJsonBody(request);
         if (!body) return json({ error: "Invalid JSON body." }, 400);
+
+        // Silent honeypot trap for bots
+        if (typeof body.website === "string" && body.website.trim().length > 0) {
+          return json({ ok: true, id: crypto.randomUUID(), message: "Entry recorded." });
+        }
 
         const season = Number(body.season ?? defaultSeason);
         const settingsRow = await env.DB.prepare(
@@ -551,6 +595,16 @@ export default {
           return json({ error: nameCheck.error }, 400);
         }
 
+        const rawPassword = typeof body.password === "string" ? body.password.trim() : "";
+        const clearPassword = Boolean(body.clearPassword);
+        const createOnly = Boolean(body.createOnly);
+        if (!clearPassword && rawPassword && rawPassword.length < 3) {
+          return json({ error: "Optional password must be at least 3 characters (or leave it blank)." }, 400);
+        }
+        if (rawPassword.length > 80) {
+          return json({ error: "Password must be 80 characters or fewer." }, 400);
+        }
+
         const { results: qRows } = await env.DB.prepare(
           "SELECT * FROM questions WHERE season = ? ORDER BY sort_order ASC"
         )
@@ -561,20 +615,12 @@ export default {
         const validation = validateEntryPayload(
           questions,
           body.answers,
-          settings.locksPerPlayer,
-          isDraftOnly
+          isDraftOnly,
+          settings.confidencePoints
         );
         if (!validation.valid) {
           return json({ error: validation.errors[0], errors: validation.errors }, 400);
         }
-
-        const rawPassword = typeof body.password === "string" ? body.password : "";
-        if (rawPassword && rawPassword.length < 4) {
-          return json({ error: "Entry password must be at least 4 characters." }, 400);
-        }
-        const providedResume =
-          typeof body.resumeCode === "string" ? body.resumeCode.trim().toUpperCase() : "";
-        const isSecret = Boolean(body.isSecret);
 
         const existing = await env.DB.prepare(
           "SELECT * FROM entries WHERE season = ? AND player_slug = ?"
@@ -582,34 +628,65 @@ export default {
           .bind(season, nameCheck.slug)
           .first<EntryRow>();
 
+        const requestedSecret = typeof body.isSecret === "boolean" ? body.isSecret : undefined;
+        const willHavePassword = clearPassword
+          ? false
+          : Boolean(rawPassword || existing?.password_hash);
+        if (requestedSecret === true && !willHavePassword) {
+          return json(
+            { error: "Set an optional password (at least 3 characters) to keep your picks secret until the deadline." },
+            400
+          );
+        }
+
+        const answeredCount = countAnsweredQuestions(
+          questions,
+          validation.sanitizedAnswers,
+          settings.confidencePoints
+        );
         const nowIso = new Date().toISOString();
 
         if (existing) {
+          if (createOnly) {
+            return json(
+              {
+                error: `A saved ballot for "${existing.player_name}" already exists. Select "${existing.player_name}" from the dropdown above to edit it, or use a different player name.`,
+                existingPlayer: existing.player_name,
+              },
+              409
+            );
+          }
+
           if (existing.password_hash) {
             const ok = await verifyEntryPassword(rawPassword, existing.password_hash);
             if (!ok) {
               return json(
-                { error: "That player name is protected by a password. Enter the matching password to update it." },
-                401
-              );
-            }
-          } else if (existing.is_secret === 1) {
-            if (!providedResume || providedResume !== existing.resume_code) {
-              return json(
-                { error: "That secret entry requires its matching resume code to edit." },
+                { error: `"${existing.player_name}" is protected by a password. Select your name at the top and enter your password first.` },
                 401
               );
             }
           }
 
-          const newPasswordHash =
-            existing.password_hash ?? (rawPassword ? await hashEntryPassword(rawPassword) : null);
-          const resumeCode = existing.resume_code ?? generateResumeCode();
-          const finalComplete = isDraftOnly ? (existing.is_complete === 1 ? 1 : 0) : validation.isComplete ? 1 : 0;
+          let nextPasswordHash = existing.password_hash;
+          let nextIsSecret = existing.is_secret === 1;
+          if (clearPassword) {
+            nextPasswordHash = null;
+            nextIsSecret = false;
+          } else if (rawPassword && !existing.password_hash) {
+            nextPasswordHash = await hashEntryPassword(rawPassword);
+            nextIsSecret = requestedSecret === false ? false : true;
+          } else if (existing.password_hash) {
+            nextIsSecret = requestedSecret !== undefined ? requestedSecret : existing.is_secret === 1;
+          } else {
+            nextPasswordHash = null;
+            nextIsSecret = false;
+          }
+
+          const finalComplete = validation.isComplete ? 1 : 0;
 
           await env.DB.prepare(
             `UPDATE entries
-             SET player_name = ?, answers_json = ?, is_complete = ?, resume_code = ?,
+             SET player_name = ?, answers_json = ?, is_complete = ?, resume_code = NULL,
                  is_secret = ?, password_hash = ?, updated_at = ?
              WHERE id = ?`
           )
@@ -617,13 +694,30 @@ export default {
               nameCheck.name,
               JSON.stringify(validation.sanitizedAnswers),
               finalComplete,
-              resumeCode,
-              isSecret ? 1 : 0,
-              newPasswordHash,
+              nextIsSecret ? 1 : 0,
+              nextPasswordHash,
               nowIso,
               existing.id
             )
             .run();
+
+          if (finalComplete === 1 && existing.is_complete === 0) {
+            await env.DB.prepare(
+              `INSERT OR IGNORE INTO oracle_events (id, season, question_id, event_type, headline, message, fingerprint, created_at)
+               VALUES (?, ?, NULL, 'system', ?, ?, ?, ?)`
+            )
+              .bind(
+                `evt-${crypto.randomUUID().slice(0, 12)}`,
+                season,
+                `New entry: ${nameCheck.name}`,
+                nextIsSecret
+                  ? `${nameCheck.name} locked in a sealed ballot (picks hidden until deadline).`
+                  : `${nameCheck.name} completed all 20 predictions for ${season}.`,
+                `entry:${season}:${nameCheck.slug}`,
+                nowIso
+              )
+              .run();
+          }
 
           return json({
             ok: true,
@@ -634,22 +728,22 @@ export default {
               playerName: nameCheck.name,
               playerSlug: nameCheck.slug,
               isComplete: finalComplete === 1,
-              isSecret,
-              hasPassword: Boolean(newPasswordHash),
-              resumeCode,
+              isSecret: nextIsSecret,
+              hasPassword: Boolean(nextPasswordHash),
+              answeredCount,
               updatedAt: nowIso,
             },
           });
         }
 
         const entryId = `ent-${crypto.randomUUID().slice(0, 12)}`;
-        const resumeCode = generateResumeCode();
-        const passwordHash = rawPassword ? await hashEntryPassword(rawPassword) : null;
+        const passwordHash = !clearPassword && rawPassword ? await hashEntryPassword(rawPassword) : null;
+        const isSecretFlag = passwordHash ? (requestedSecret === false ? 0 : 1) : 0;
         const isCompleteFlag = validation.isComplete ? 1 : 0;
 
         await env.DB.prepare(
           `INSERT INTO entries (id, season, player_name, player_slug, answers_json, is_complete, resume_code, is_secret, password_hash, submitted_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+           VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?)`
         )
           .bind(
             entryId,
@@ -658,8 +752,7 @@ export default {
             nameCheck.slug,
             JSON.stringify(validation.sanitizedAnswers),
             isCompleteFlag,
-            resumeCode,
-            isSecret ? 1 : 0,
+            isSecretFlag,
             passwordHash,
             nowIso,
             nowIso
@@ -675,9 +768,9 @@ export default {
               `evt-${crypto.randomUUID().slice(0, 12)}`,
               season,
               `New entry: ${nameCheck.name}`,
-              isSecret
+              isSecretFlag === 1
                 ? `${nameCheck.name} locked in a sealed ballot (picks hidden until deadline).`
-                : `${nameCheck.name} submitted 20 predictions for ${season}.`,
+                : `${nameCheck.name} completed all 20 predictions for ${season}.`,
               `entry:${season}:${nameCheck.slug}`,
               nowIso
             )
@@ -694,9 +787,9 @@ export default {
               playerName: nameCheck.name,
               playerSlug: nameCheck.slug,
               isComplete: isCompleteFlag === 1,
-              isSecret,
+              isSecret: isSecretFlag === 1,
               hasPassword: Boolean(passwordHash),
-              resumeCode,
+              answeredCount,
               submittedAt: nowIso,
               updatedAt: nowIso,
             },
@@ -765,7 +858,11 @@ export default {
             isComplete: row.is_complete === 1,
             isSecret: row.is_secret === 1,
             hasPassword: Boolean(row.password_hash),
-            resumeCode: row.resume_code,
+            answeredCount: countAnsweredQuestions(
+              bundle.questions,
+              safeParseJson<Record<string, PlayerAnswer>>(row.answers_json, {}),
+              bundle.settings.confidencePoints
+            ),
             submittedAt: row.submitted_at,
             updatedAt: row.updated_at,
           }));
@@ -813,18 +910,14 @@ export default {
             typeof body.entryDeadlineIso === "string" && !Number.isNaN(Date.parse(body.entryDeadlineIso))
               ? body.entryDeadlineIso.trim()
               : existing.entry_deadline_iso;
-          const locksPerPlayer =
-            typeof body.locksPerPlayer === "number" && Number.isInteger(body.locksPerPlayer) && body.locksPerPlayer >= 0 && body.locksPerPlayer <= 10
-              ? body.locksPerPlayer
-              : existing.locks_per_player;
 
           await env.DB.prepare(
             `UPDATE season_settings
              SET title = ?, subtitle = ?, status = ?, entries_locked = ?,
-                 entry_deadline_iso = ?, locks_per_player = ?, updated_at = ?
+                 entry_deadline_iso = ?, locks_per_player = 0, updated_at = ?
              WHERE season = ?`
           )
-            .bind(title, subtitle, status, entriesLocked, deadline, locksPerPlayer, new Date().toISOString(), season)
+            .bind(title, subtitle, status, entriesLocked, deadline, new Date().toISOString(), season)
             .run();
 
           const updated = await env.DB.prepare("SELECT * FROM season_settings WHERE season = ?")
@@ -1198,7 +1291,7 @@ export default {
                   playerSlug: r.player_slug,
                   isComplete: r.is_complete === 1,
                   isSecret: r.is_secret === 1,
-                  resumeCode: r.resume_code,
+                  hasPassword: Boolean(r.password_hash),
                   answers: safeParseJson(r.answers_json, {}),
                   submittedAt: r.submitted_at,
                   updatedAt: r.updated_at,

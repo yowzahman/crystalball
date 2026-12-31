@@ -20,7 +20,7 @@ export interface OracleRunResult {
 }
 
 const REQUEST_TIMEOUT_MS = 8000;
-const USER_AGENT = "CrystalBall2027/1.0 (+https://crystalball.absolutelybill.workers.dev)";
+const USER_AGENT = "CrystalBall2027/1.0 (+https://crystalball.yowzahdesign.com)";
 
 function safeJsonParse(raw: unknown): unknown {
   if (typeof raw !== "string") return raw;
@@ -40,18 +40,26 @@ function normalizeText(value: string): string {
   return value.trim().toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 }
 
+function isCatchAllOption(option: string): boolean {
+  const t = option.trim().toLowerCase();
+  return t === "other" || t.endsWith("+");
+}
+
 function matchOptionLabel(candidate: string, options: string[]): string | null {
   const normCand = normalizeText(candidate);
   if (!normCand) return null;
 
   for (const opt of options) {
+    if (isCatchAllOption(opt)) continue;
     if (normalizeText(opt) === normCand) return opt;
   }
 
-  // Substring match (handles e.g. "Marine Le Pen wins..." or "Apple Inc.")
+  // Substring match (skip catch-all and short purely-numeric labels like "0", "1", "2", "3")
   for (const opt of options) {
+    if (isCatchAllOption(opt)) continue;
     const normOpt = normalizeText(opt);
-    if (normOpt && normOpt !== "other" && (normCand.includes(normOpt) || normOpt.includes(normCand))) {
+    if (!normOpt || /^\d+$/.test(normOpt)) continue;
+    if (normCand.includes(normOpt) || normOpt.includes(normCand)) {
       return opt;
     }
   }
@@ -59,8 +67,9 @@ function matchOptionLabel(candidate: string, options: string[]): string | null {
   // Last-name match for candidates / multi-word names
   const candTokens = normCand.split(" ");
   for (const opt of options) {
+    if (isCatchAllOption(opt)) continue;
     const normOpt = normalizeText(opt);
-    if (!normOpt || normOpt === "other") continue;
+    if (!normOpt || /^\d+$/.test(normOpt)) continue;
     const optTokens = normOpt.split(" ");
     const last = optTokens[optTokens.length - 1];
     if (last.length >= 4 && candTokens.includes(last)) {
@@ -116,6 +125,21 @@ export function parseCoinbaseSpot(payload: unknown): number | null {
   if (!payload || typeof payload !== "object") return null;
   const amount = Number((payload as { data?: { amount?: unknown } }).data?.amount);
   return Number.isFinite(amount) && amount > 0 ? round2(amount) : null;
+}
+
+export function parseDatosGovTrm(payload: unknown): number | null {
+  if (!Array.isArray(payload) || payload.length === 0) return null;
+  const raw = (payload[0] as { valor?: unknown })?.valor;
+  const val = Number(raw);
+  return Number.isFinite(val) && val > 500 && val < 20000 ? round2(val) : null;
+}
+
+export function parseOpenErApiRate(payload: unknown, currency = "COP"): number | null {
+  if (!payload || typeof payload !== "object") return null;
+  const rates = (payload as { rates?: Record<string, unknown> }).rates;
+  if (!rates || typeof rates !== "object") return null;
+  const val = Number(rates[currency]);
+  return Number.isFinite(val) && val > 0 ? round2(val) : null;
 }
 
 export function parseUsgsCount(payload: unknown): number | null {
@@ -194,7 +218,8 @@ function extractPolymarketYesProb(market: PolymarketMarket): number | null {
 export function parsePolymarketEventProbs(
   payload: unknown,
   options: string[],
-  questionType: QuestionType
+  questionType: QuestionType,
+  matchHint?: string
 ): Record<string, number> | null {
   const eventObj = Array.isArray(payload) ? payload[0] : payload;
   if (!eventObj || typeof eventObj !== "object") return null;
@@ -202,9 +227,20 @@ export function parsePolymarketEventProbs(
   if (!Array.isArray(markets) || markets.length === 0) return null;
 
   if (questionType === "yes_no") {
-    const m = (markets.find((mk) => mk && typeof mk === "object" && !(mk as PolymarketMarket).closed) ??
-      markets[0]) as PolymarketMarket;
-    const yesProb = extractPolymarketYesProb(m);
+    let target: PolymarketMarket | undefined;
+    if (matchHint) {
+      const hint = matchHint.trim().toLowerCase();
+      target = (markets as PolymarketMarket[]).find((mk) => {
+        if (!mk || typeof mk !== "object") return false;
+        const hay = `${mk.groupItemTitle ?? ""} ${mk.question ?? ""}`.toLowerCase();
+        return hay.includes(hint);
+      });
+    }
+    if (!target) {
+      target = (markets.find((mk) => mk && typeof mk === "object" && !(mk as PolymarketMarket).closed) ??
+        markets[0]) as PolymarketMarket;
+    }
+    const yesProb = extractPolymarketYesProb(target);
     if (yesProb === null) return null;
     const y = round2(yesProb);
     return { Yes: y, No: round2(1 - y) };
@@ -225,7 +261,7 @@ export function parsePolymarketEventProbs(
     matchedAny = true;
 
     const matched = matchOptionLabel(label, options);
-    if (matched && matched.toLowerCase() !== "other") {
+    if (matched && !isCatchAllOption(matched)) {
       raw[matched] = (raw[matched] ?? 0) + prob;
     } else {
       otherSum += prob;
@@ -233,9 +269,9 @@ export function parsePolymarketEventProbs(
   }
 
   if (!matchedAny) return null;
-  const otherKey = options.find((o) => o.toLowerCase() === "other");
-  if (otherKey) {
-    raw[otherKey] = (raw[otherKey] ?? 0) + otherSum;
+  const catchAllKey = options.find((o) => isCatchAllOption(o));
+  if (catchAllKey) {
+    raw[catchAllKey] = (raw[catchAllKey] ?? 0) + otherSum;
   }
   const total = Object.values(raw).reduce((s, v) => s + v, 0);
   if (total <= 0) return null;
@@ -535,6 +571,42 @@ export async function runOracleRefresh(
           eventMessage = `Q${row.sort_order} Gold (PAXG) tracker updated to $${Math.round(coinGeckoPrices.gold).toLocaleString("en-US")}/oz.`;
           eventFingerprint = `val:${row.id}:${dayBucket}:${Math.round(coinGeckoPrices.gold / 10)}`;
         }
+      } else if (row.source_type === "usd_cop") {
+        let rate: number | null = null;
+        let trmErr: string | null = null;
+        try {
+          const data = await fetchJson(
+            "https://www.datos.gov.co/resource/32sa-8pi3.json?$order=vigenciadesde%20DESC&$limit=1"
+          );
+          rate = parseDatosGovTrm(data);
+        } catch (err) {
+          trmErr = err instanceof Error ? err.message : String(err);
+          console.error(JSON.stringify({ msg: "oracle_datos_trm_failed", season, error: trmErr }));
+        }
+        if (rate === null) {
+          try {
+            const fb = await fetchJson("https://open.er-api.com/v6/latest/USD");
+            rate = parseOpenErApiRate(fb, "COP");
+          } catch (err) {
+            console.error(
+              JSON.stringify({
+                msg: "oracle_open_er_api_fallback_failed",
+                season,
+                error: err instanceof Error ? err.message : String(err),
+              })
+            );
+          }
+        }
+        if (rate === null) throw new Error(trmErr ?? "USD/COP rate unavailable");
+        const newStr = String(round2(rate));
+        const prevNum = Number(row.current_value);
+        newCurrentValue = newStr;
+        if (!Number.isFinite(prevNum) || prevNum <= 0 || Math.abs(rate - prevNum) / prevNum >= 0.01) {
+          const formatted = rate.toLocaleString("en-US", { maximumFractionDigits: 2 });
+          eventHeadline = `USD/COP TRM: ${formatted} COP`;
+          eventMessage = `Q${row.sort_order} USD/COP official exchange rate updated to ${formatted} COP.`;
+          eventFingerprint = `val:${row.id}:${dayBucket}:${Math.round(rate)}`;
+        }
       } else if (row.source_type === "usgs_m7") {
         const data = await fetchJson(
           `https://earthquake.usgs.gov/fdsnws/event/1/count?format=geojson&starttime=${season}-01-01&endtime=${season}-12-31&minmagnitude=7.0`
@@ -578,7 +650,7 @@ export async function runOracleRefresh(
         const data = await fetchJson(
           `https://gamma-api.polymarket.com/events/slug/${encodeURIComponent(cfg.slug)}`
         );
-        const probs = parsePolymarketEventProbs(data, options, row.question_type);
+        const probs = parsePolymarketEventProbs(data, options, row.question_type, cfg.matchHint);
         if (!probs) throw new Error("Could not parse Polymarket odds");
         newLiveProbs = probs;
         if (hasMaterialProbShift(oldProbs, probs)) {
