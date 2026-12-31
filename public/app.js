@@ -1527,7 +1527,9 @@ function renderLeaderboardView() {
         : "No results yet"
       : summary.projectedLeaders.length > 0
         ? summary.projectedLeaders.join(", ")
-        : "Awaiting entries";
+        : sealedEntries.length > 0 && !settings.entriesLocked
+          ? "Hidden until lock"
+          : "Awaiting entries";
 
   host.innerHTML = `
     <div class="section-head">
@@ -1549,7 +1551,7 @@ function renderLeaderboardView() {
       <div class="kpi-card">
         <span class="kpi-label">${state.leaderboardMode === "projected" ? "Projected Leader" : "Confirmed Leader"}</span>
         <span class="kpi-val gold" style="font-size:1.15rem;">${esc(leaderDisplay)}</span>
-        <span class="kpi-note">${rows.length > 0 ? `${fmtPts(state.leaderboardMode === "projected" ? rows[0].projectedTotal : rows[0].confirmedPoints)} pts` : "Open for players"}</span>
+        <span class="kpi-note">${rows.length > 0 ? `${fmtPts(state.leaderboardMode === "projected" ? rows[0].projectedTotal : rows[0].confirmedPoints)} pts` : sealedEntries.length > 0 && !settings.entriesLocked ? `${sealedEntries.length} sealed ballot${sealedEntries.length === 1 ? "" : "s"} in` : "Open for players"}</span>
       </div>
       <div class="kpi-card">
         <span class="kpi-label">Complete Ballots</span>
@@ -1577,7 +1579,11 @@ function renderLeaderboardView() {
       <div class="card card-gold" style="text-align:center;padding:2.5rem 1.5rem;">
         <h3 style="font-family:var(--font-display);color:var(--gold);margin:0 0 0.5rem;">No Public Entries Ranked Yet</h3>
         <p style="color:var(--text-secondary);margin:0 0 1.2rem;">
-          ${sealedEntries.length > 0 ? `${sealedEntries.length} sealed ballot(s) are already in! ` : ""}Be the first to submit your 20 predictions for ${settings.season}.
+          ${sealedEntries.length > 0
+            ? `${sealedEntries.length} sealed ${sealedEntries.length === 1 ? "ballot is" : "ballots are"} already in and hidden until ${esc(fmtBogota(settings.entryDeadlineIso))}. Submit your 20 predictions for ${settings.season} to join the pool.`
+            : draftEntries.length > 0
+              ? `${draftEntries.length} ${draftEntries.length === 1 ? "draft is" : "drafts are"} already underway. Submit your 20 predictions for ${settings.season} to join the leaderboard.`
+              : `Be the first to submit your 20 predictions for ${settings.season}.`}
         </p>
         ${!settings.entriesLocked ? `<button type="button" class="btn btn-primary" id="lb-enter-cta">Open Entry Portal</button>` : ""}
       </div>
