@@ -189,7 +189,7 @@ INSERT OR IGNORE INTO questions (
   '["Apple","NVIDIA","Alphabet","Microsoft","SpaceX","Other"]',
   NULL, NULL, NULL, NULL, '[15,10,5]',
   'none', 0, 0,
-  'Dec 2026 Polymarket odds: Apple ~48%, NVIDIA ~22%, Alphabet ~16%, Microsoft ~3% (Apple enters ~\$4.8T–\$5T).',
+  'Dec 2026 Polymarket odds: Apple ~48%, NVIDIA ~22%, Alphabet ~16%, Microsoft ~3% (Apple enters ~$4.8T–$5T).',
   'Highest market cap among publicly traded companies at U.S. market close on December 31, 2027 per CompaniesMarketCap / Bloomberg.',
   'Polymarket', 'https://polymarket.com/event/largest-company-end-of-december-2027',
   'polymarket_event', '{"slug":"largest-company-end-of-december-2027"}',
