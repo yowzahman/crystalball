@@ -1095,7 +1095,7 @@ function renderEntryView() {
     <div class="hero-banner">
       <div>
         <h2>${settings.season} Entry Portal</h2>
-        <p>Every answer <strong>auto-saves automatically</strong> until <strong>${esc(fmtBogota(settings.entryDeadlineIso))}</strong>. Start now, stop anytime, and return later by selecting your name from the dropdown below.</p>
+        <p>Can you see the future? Predict what will happen in ${settings.season} with your answers to these 20 questions. Use the blue links at each question to see current data. You can start now, and save a draft. Your answers will not be lost. Deadline is <strong>${esc(fmtBogota(settings.entryDeadlineIso))}</strong>.</p>
       </div>
     </div>
 
