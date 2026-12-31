@@ -718,15 +718,15 @@ function renderNumericGraph(q, bd, opts = {}) {
   if (refMode === "resolved") {
     legendItems.push(`<span class="nl-legend-item"><span class="nl-legend-swatch" style="background:var(--emerald);"></span>Official Final</span>`);
   } else if (refMode === "live") {
-    legendItems.push(`<span class="nl-legend-item"><span class="nl-legend-swatch" style="background:var(--gold);"></span>Live Tracker</span>`);
+    legendItems.push(`<span class="nl-legend-item"><span class="nl-legend-swatch" style="background:var(--sun-fill);border:1px solid var(--gold-strong);"></span>Live Tracker</span>`);
   } else if (refMode === "forecast") {
-    legendItems.push(`<span class="nl-legend-item"><span class="nl-legend-swatch" style="border:1px dashed var(--sky);background:rgba(14,116,144,0.4);"></span>Pre-Season Forecast (Display Only)</span>`);
+    legendItems.push(`<span class="nl-legend-item"><span class="nl-legend-swatch" style="border:1px dashed var(--sky);background:var(--sky-soft);"></span>Pre-Season Forecast (Display Only)</span>`);
   }
   if (bullseyeBandHtml) {
-    legendItems.push(`<span class="nl-legend-item"><span class="nl-legend-swatch" style="border:1px dashed rgba(16,185,129,0.7);background:rgba(16,185,129,0.2);"></span>Bullseye Zone (+${q.bullseyePoints})</span>`);
+    legendItems.push(`<span class="nl-legend-item"><span class="nl-legend-swatch" style="border:1px dashed var(--emerald);background:var(--emerald-soft);"></span>Bullseye Zone (+${q.bullseyePoints})</span>`);
   }
   if (highlightEntryId && valid.some((s) => s.entryId === highlightEntryId)) {
-    legendItems.push(`<span class="nl-legend-item"><span class="nl-legend-swatch" style="background:var(--gold);border:1px solid #fff;"></span>Selected Player</span>`);
+    legendItems.push(`<span class="nl-legend-item"><span class="nl-legend-swatch" style="background:var(--sun-fill);border:2px solid var(--sky);"></span>Selected Player</span>`);
   }
 
   return `

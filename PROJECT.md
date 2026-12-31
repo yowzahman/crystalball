@@ -8,7 +8,7 @@ Multi-year Predictions Pool, Entry Portal, Live Projected Leaderboard, and Autom
 - `src/scoring.ts` — Pure scoring engine: Confidence Point Pool (`[1, 2, 3, 4, 5, 7, 10, 12, 15, 20]`, 79 pts max, resolved & Polymarket/Kalshi EV), Fixed 15/10/5 Podium for Numeric/Date, Bullseye bonus (+5), and per-question distribution analytics.
 - `src/validation.ts` — Server-side validation for auto-saved drafts and complete submissions (computes `isComplete` automatically).
 - `src/oracle.ts` — Automated live data oracle (CoinGecko/Coinbase BTC & Gold, Banco de la República TRM / open.er-api USD/COP, USGS M7.0+ earthquakes, Launch Library 2 SpaceX & Artemis III, Polymarket Gamma API, Kalshi Trade API v2) with per-question fault isolation and event logging.
-- `public/index.html` — Midnight Gold & Indigo app shell, live ticker marquee, accessible tabs, and native modal dialog.
+- `public/index.html` — Sunlit Sky & Gold bright daylight app shell, live ticker marquee, accessible tabs, and native modal dialog.
 - `public/styles.css` — Responsive design system, dropdown resume bar, auto-save banner, number-line distribution graph styles, stacked container-query leaderboard table, and accessible form controls.
 - `public/app.js` — Client-side SPA views (Entry Portal with auto-save & dropdown resume, Leaderboard, Questions & Odds, Player Picks with numerical distribution graphs & odds bars, Live Oracle Feed, Rules, and Commissioner Admin Panel).
 - `migrations/0001_init.sql` — D1 schema (`season_settings`, `questions`, `entries`, `oracle_events`, `oracle_runs`).
