@@ -124,6 +124,27 @@ describe("oracle parsers", () => {
     expect(fed!["3"]).toBeCloseTo(0.20, 1);
     expect(fed!["4+"]).toBeGreaterThan(0.07);
     expect(Object.values(fed!).reduce((s, v) => s + v, 0)).toBeCloseTo(1, 2);
+
+    const q13 = parsePolymarketEventProbs(
+      {
+        markets: [
+          { groupItemTitle: "Apple", bestBid: 0.49, bestAsk: 0.50, active: true, closed: false },
+          { groupItemTitle: "Alphabet", bestBid: 0.21, bestAsk: 0.22, active: true, closed: false },
+          { groupItemTitle: "NVIDIA", bestBid: 0.16, bestAsk: 0.17, active: true, closed: false },
+          { groupItemTitle: "Microsoft", bestBid: 0.016, bestAsk: 0.026, active: true, closed: false },
+          { groupItemTitle: "SpaceX", bestBid: 0.036, bestAsk: 0.044, active: true, closed: false },
+          { groupItemTitle: "Anthropic", bestBid: 0.064, bestAsk: 0.067, active: true, closed: false },
+          { groupItemTitle: "Other", bestBid: 0, bestAsk: 1, outcomes: '["Yes","No"]', outcomePrices: '["0.5","0.5"]', active: false, closed: false },
+        ],
+      },
+      ["Apple", "NVIDIA", "Alphabet", "Microsoft", "SpaceX", "Other"],
+      "multiple_choice"
+    );
+    expect(q13).not.toBeNull();
+    expect(q13!.Apple).toBeGreaterThan(q13!.Other);
+    expect(q13!.Apple).toBeCloseTo(0.49, 1);
+    expect(q13!.Other).toBeCloseTo(0.07, 1);
+    expect(Object.values(q13!).reduce((s, v) => s + v, 0)).toBeCloseTo(1, 2);
   });
 
   it("parses Kalshi market cents and dollar fields and event matchHint", () => {

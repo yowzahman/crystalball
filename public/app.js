@@ -38,6 +38,7 @@ const state = {
   qFilterType: "all",
   qFilterStatus: "all",
   selectedPlayerId: null,
+  lockedEntryId: null,
   tickerPaused: false,
   draft: {
     playerName: "",
@@ -57,6 +58,28 @@ const state = {
   countdownTimer: null,
   lastOracleResult: null,
 };
+
+function getPredictedOutcome(q) {
+  if (!q || q.status !== "open" || !q.liveProbs || typeof q.liveProbs !== "object") return null;
+  let maxProb = 0;
+  let leaders = [];
+  for (const opt of q.options || []) {
+    const p = q.liveProbs[opt];
+    if (typeof p !== "number" || !Number.isFinite(p)) continue;
+    if (p > maxProb + 1e-9) {
+      maxProb = p;
+      leaders = [opt];
+    } else if (Math.abs(p - maxProb) <= 1e-9 && p > 0) {
+      leaders.push(opt);
+    }
+  }
+  if (maxProb <= 0 || leaders.length === 0) return null;
+  return {
+    option: leaders[0],
+    pct: Math.round(maxProb * 100),
+    tied: leaders.length > 1,
+  };
+}
 
 function esc(value) {
   return String(value ?? "")
@@ -93,7 +116,9 @@ function fmtValue(val, q) {
     if (q.numericFormat === "currency_cop") {
       return `${n.toLocaleString("en-US", { maximumFractionDigits: 2 })} COP`;
     }
-    if (q.numericFormat === "currency_billions") return `$${fmtPts(n)}B`;
+    if (q.numericFormat === "currency_billions") {
+      return `$${n.toLocaleString("en-US", { maximumFractionDigits: 2 })}B`;
+    }
     if (q.numericFormat === "percent") return `${fmtPts(n)}%`;
     return n.toLocaleString("en-US");
   }
@@ -349,7 +374,9 @@ async function init() {
 
     const urlParams = new URLSearchParams(window.location.search);
     const tabParam = urlParams.get("tab");
-    if (tabParam && ["entry", "leaderboard", "questions", "picks", "oracle", "rules", "admin"].includes(tabParam)) {
+    if (tabParam === "questions") {
+      state.activeTab = "picks";
+    } else if (tabParam && ["entry", "leaderboard", "picks", "oracle", "rules", "admin"].includes(tabParam)) {
       state.activeTab = tabParam;
     }
 
@@ -377,6 +404,9 @@ async function loadSeason(year) {
   document.getElementById("season-title").textContent = data.settings.title;
   document.getElementById("season-subtitle").textContent = data.settings.subtitle;
   document.title = `${data.settings.title} — Predictions Pool & Live Oracle`;
+
+  const entryDot = document.querySelector("#tab-entry .tab-dot");
+  if (entryDot) entryDot.hidden = Boolean(data.settings.entriesLocked);
 
   renderSeasonPills();
   renderTicker();
@@ -592,7 +622,7 @@ function switchTab(tab, opts = { updateUrl: true }) {
 
   document.getElementById("admin-nav-btn")?.classList.toggle("active", tab === "admin");
 
-  for (const name of ["entry", "leaderboard", "questions", "picks", "oracle", "rules", "admin"]) {
+  for (const name of ["entry", "leaderboard", "picks", "oracle", "rules", "admin"]) {
     const panel = document.getElementById(`panel-${name}`);
     if (panel) panel.hidden = name !== tab;
   }
@@ -618,9 +648,6 @@ function renderActiveTab() {
       break;
     case "leaderboard":
       renderLeaderboardView();
-      break;
-    case "questions":
-      renderQuestionsView();
       break;
     case "picks":
       renderPicksView();
@@ -658,7 +685,7 @@ function renderNumericGraph(q, bd, opts = {}) {
     refValueRaw = bd.targetValue;
     if (isForecast) {
       refMode = "forecast";
-      refLabel = `FORECAST ${fmtValue(bd.targetValue, q)}`;
+      refLabel = `PREDICTED ${fmtValue(bd.targetValue, q)}`;
     } else {
       refMode = "live";
       refLabel = `LIVE ${fmtValue(bd.targetValue, q)}`;
@@ -774,7 +801,7 @@ function renderNumericGraph(q, bd, opts = {}) {
   } else if (refMode === "live") {
     legendItems.push(`<span class="nl-legend-item"><span class="nl-legend-swatch" style="background:var(--sun-fill);border:1px solid var(--gold-strong);"></span>Live Value</span>`);
   } else if (refMode === "forecast") {
-    legendItems.push(`<span class="nl-legend-item"><span class="nl-legend-swatch" style="border:1px dashed var(--sky);background:var(--sky-soft);"></span>External Forecast (Projected Target)</span>`);
+    legendItems.push(`<span class="nl-legend-item"><span class="nl-legend-swatch" style="border:1px dashed var(--sky);background:var(--sky-soft);"></span>External Prediction (Projected Target)</span>`);
   }
   if (bullseyeBandHtml) {
     legendItems.push(`<span class="nl-legend-item"><span class="nl-legend-swatch" style="border:1px dashed var(--emerald);background:var(--emerald-soft);"></span>Bullseye Zone (+${q.bullseyePoints})</span>`);
@@ -1023,45 +1050,21 @@ function renderEntryView() {
   const host = document.getElementById("view-entry");
   if (!host || !state.data) return;
 
-  const { settings, questions, entries } = state.data;
+  const { settings, questions, entries, standingsProjected } = state.data;
   const activeQuestions = questions.filter((q) => q.status !== "void");
   const rankedQuestions = activeQuestions.filter((q) => !isCategorical(q));
   const catQuestions = activeQuestions.filter((q) => isCategorical(q));
   const confValues = getConfValues(settings, catQuestions.length);
   const confSet = new Set(confValues);
   const confTotalPts = confValues.reduce((s, n) => s + n, 0);
+  const entryList = entries || [];
 
-  if (settings.entriesLocked) {
-    host.innerHTML = `
-      <div class="hero-banner">
-        <div>
-          <h2>Entries Are Locked for ${settings.season}</h2>
-          <p>The prediction window closed on ${esc(fmtBogota(settings.entryDeadlineIso))}. All ballots are now public and tracked daily by the Oracle.</p>
-        </div>
-        <button type="button" class="btn btn-primary" id="goto-lb-btn">View Live Leaderboard</button>
-      </div>`;
-    host.querySelector("#goto-lb-btn")?.addEventListener("click", () => switchTab("leaderboard"));
-    return;
-  }
-
-  const hud = countDraftReady(activeQuestions, confSet);
-  const confOwner = {};
-  for (const q of catQuestions) {
-    const c = state.draft.answers[q.id]?.confidence;
-    if (typeof c === "number" && confSet.has(c)) confOwner[c] = q.id;
-  }
-
-  const loadedFromCloud = Boolean(state.draft.loadedFromCloud && state.draft.playerName);
-  const existingEntryMeta = loadedFromCloud
-    ? (entries || []).find((e) => e.playerName.toLowerCase() === state.draft.playerName.trim().toLowerCase())
-    : null;
-  const hasActivePassword = Boolean(existingEntryMeta?.hasPassword || state.draft.password.trim().length >= 3);
-
-  const renderQuestionCard = (q) => {
-    const a = state.draft.answers[q.id] || { value: "" };
+  const renderQuestionCard = (q, { readOnly = false, answersMap = state.draft.answers, confOwnerMap = {} } = {}) => {
+    const a = (answersMap && answersMap[q.id]) || { value: "" };
     const hasVal = a.value !== undefined && a.value !== null && String(a.value).trim() !== "";
     const hasConf = typeof a.confidence === "number" && confSet.has(a.confidence);
     const isDone = hasVal && (!isCategorical(q) || hasConf);
+    const disabledAttr = readOnly ? `disabled aria-disabled="true"` : "";
 
     let inputHtml = "";
     if (q.questionType === "numeric") {
@@ -1070,14 +1073,14 @@ function renderEntryView() {
       const maxAttr = q.maxValue !== null ? `max="${q.maxValue}"` : "";
       inputHtml = `
         <div class="field" style="max-width: 340px;">
-          <label for="ans-${esc(q.id)}">Your Prediction ${q.unitLabel ? `(${esc(q.unitLabel)})` : ""}</label>
-          <input type="number" id="ans-${esc(q.id)}" data-q-input="${esc(q.id)}" value="${esc(a.value ?? "")}" step="${step}" ${minAttr} ${maxAttr} inputmode="decimal" placeholder="Enter your number" />
+          <label for="ans-${esc(q.id)}">${readOnly ? "Locked Prediction" : "Your Prediction"} ${q.unitLabel ? `(${esc(q.unitLabel)})` : ""}</label>
+          <input type="number" id="ans-${esc(q.id)}" ${readOnly ? "" : `data-q-input="${esc(q.id)}"`} value="${esc(a.value ?? "")}" step="${step}" ${minAttr} ${maxAttr} inputmode="decimal" placeholder="${readOnly ? "No pick" : "Enter your number"}" ${disabledAttr} />
         </div>`;
     } else if (q.questionType === "date") {
       inputHtml = `
         <div class="field" style="max-width: 280px;">
-          <label for="ans-${esc(q.id)}">Predicted Date (UTC)</label>
-          <input type="date" id="ans-${esc(q.id)}" data-q-input="${esc(q.id)}" value="${esc(a.value ?? "")}" min="${settings.season}-01-01" max="${settings.season}-12-31" />
+          <label for="ans-${esc(q.id)}">${readOnly ? "Locked Date (UTC)" : "Predicted Date (UTC)"}</label>
+          <input type="date" id="ans-${esc(q.id)}" ${readOnly ? "" : `data-q-input="${esc(q.id)}"`} value="${esc(a.value ?? "")}" min="${settings.season}-01-01" max="${settings.season}-12-31" ${disabledAttr} />
         </div>`;
     } else {
       inputHtml = `
@@ -1089,7 +1092,7 @@ function renderEntryView() {
               return `
                 <label class="option-pill ${selected ? "selected" : ""}">
                   <span style="display:flex;align-items:center;gap:0.5rem;">
-                    <input type="radio" name="opt-${esc(q.id)}" value="${esc(opt)}" data-q-radio="${esc(q.id)}" ${selected ? "checked" : ""} id="opt-${esc(q.id)}-${idx}" />
+                    <input type="radio" name="opt-${esc(q.id)}" value="${esc(opt)}" ${readOnly ? "" : `data-q-radio="${esc(q.id)}"`} ${selected ? "checked" : ""} id="opt-${esc(q.id)}-${idx}" ${disabledAttr} />
                     <span>${esc(opt)}</span>
                   </span>
                   ${prob !== null ? `<span class="option-odds">${prob}%</span>` : ""}
@@ -1102,8 +1105,8 @@ function renderEntryView() {
           ${confValues
             .map((val) => {
               const isSel = a.confidence === val;
-              const isTaken = Boolean(confOwner[val] && confOwner[val] !== q.id);
-              return `<button type="button" class="conf-btn ${isSel ? "selected" : isTaken ? "taken" : ""}" data-conf-q="${esc(q.id)}" data-conf-val="${val}" aria-pressed="${isSel}" title="${isTaken ? `Used on another question (click to move ${val} pts here)` : `Worth ${val} point${val === 1 ? "" : "s"} if right`}">${val}</button>`;
+              const isTaken = !readOnly && Boolean(confOwnerMap[val] && confOwnerMap[val] !== q.id);
+              return `<button type="button" class="conf-btn ${isSel ? "selected" : isTaken ? "taken" : ""}" ${readOnly ? "" : `data-conf-q="${esc(q.id)}" data-conf-val="${val}"`} aria-pressed="${isSel}" title="${readOnly ? (isSel ? `Assigned ${val} pt${val === 1 ? "" : "s"}` : `${val} pt${val === 1 ? "" : "s"}`) : isTaken ? `Used on another question (click to move ${val} pts here)` : `Worth ${val} point${val === 1 ? "" : "s"} if right`}" ${disabledAttr}>${val}</button>`;
             })
             .join("")}
           <span class="conf-selected-badge" data-conf-badge="${esc(q.id)}">${hasConf ? `${a.confidence} pt${a.confidence === 1 ? "" : "s"}` : ""}</span>
@@ -1111,6 +1114,19 @@ function renderEntryView() {
     }
 
     const srcHref = safeUrl(q.sourceUrl);
+    let numericStatusChip = "";
+    if (!isCategorical(q)) {
+      if (q.status === "resolved" && q.resolvedValue) {
+        numericStatusChip = `<span class="chip chip-emerald">Resolved: ${esc(fmtValue(q.resolvedValue, q))}</span>`;
+      } else if (q.currentValue !== null && String(q.currentValue).trim() !== "") {
+        numericStatusChip = isForecastQuestion(q)
+          ? `<span class="chip chip-sky">Predicted: ${esc(fmtValue(q.currentValue, q))}</span>`
+          : `<span class="chip chip-gold">Live: ${esc(fmtValue(q.currentValue, q))}</span>`;
+      } else {
+        numericStatusChip = `<span class="chip">Pending</span>`;
+      }
+    }
+
     return `
       <article class="q-card ${isDone ? "answered" : ""}" data-q-card="${esc(q.id)}">
         <div class="q-head">
@@ -1120,6 +1136,7 @@ function renderEntryView() {
               <span class="chip chip-indigo">${esc(q.category)}</span>
               ${isCategorical(q) ? `<span class="chip chip-gold">Confidence Pool (1–20 pts)</span>` : `<span class="chip chip-gold">Podium 15 / 10 / 5</span>`}
               ${renderBullseyeBadge(q)}
+              ${numericStatusChip}
               ${q.sourceName ? (srcHref ? `<a href="${esc(srcHref)}" target="_blank" rel="noopener noreferrer" class="chip chip-sky">${esc(q.sourceName)} ↗</a>` : `<span class="chip chip-sky">${esc(q.sourceName)}</span>`) : ""}
             </div>
             <h3 class="q-title">${esc(q.title)}</h3>
@@ -1132,7 +1149,118 @@ function renderEntryView() {
       </article>`;
   };
 
-  const entryList = entries || [];
+  if (settings.entriesLocked) {
+    let selectedEntry = null;
+    if (state.lockedEntryId === "__blank__") {
+      selectedEntry = null;
+    } else if (state.lockedEntryId) {
+      selectedEntry = entryList.find((e) => e.id === state.lockedEntryId) || null;
+    }
+    if (!selectedEntry && state.lockedEntryId !== "__blank__") {
+      const localName = (state.draft.playerName || "").trim().toLowerCase();
+      if (localName) {
+        selectedEntry = entryList.find((e) => e.playerName.trim().toLowerCase() === localName) || null;
+      }
+      if (!selectedEntry && entryList.length > 0) {
+        selectedEntry = entryList.find((e) => e.isComplete) || entryList[0];
+      }
+      state.lockedEntryId = selectedEntry ? selectedEntry.id : "__blank__";
+    }
+
+    const selectedStanding = selectedEntry
+      ? (standingsProjected || []).find((r) => r.entryId === selectedEntry.id) || null
+      : null;
+    const lockedAnswers = selectedEntry ? (selectedEntry.answers || {}) : {};
+    const lockedSelectVal = selectedEntry ? selectedEntry.id : "__blank__";
+
+    host.innerHTML = `
+      <div class="hero-banner">
+        <div>
+          <h2>🔒 ${settings.season} Entry Portal — Entries Locked</h2>
+          <p>The prediction window closed on <strong>${esc(fmtBogota(settings.entryDeadlineIso))}</strong>. All entries are locked and public. Select any player below to view their final picks.</p>
+        </div>
+        <button type="button" class="btn btn-primary" id="goto-lb-btn">View Live Leaderboard</button>
+      </div>
+
+      <div class="card card-gold resume-card">
+        <div class="field" style="max-width:460px;">
+          <label for="locked-player-select">View locked ballot</label>
+          <select id="locked-player-select">
+            ${entryList
+              .map(
+                (e) =>
+                  `<option value="${esc(e.id)}" ${e.id === lockedSelectVal ? "selected" : ""}>${esc(e.playerName)} — ${e.answeredCount ?? 0}/${activeQuestions.length}${e.isComplete ? " ✓" : ""}</option>`
+              )
+              .join("")}
+            <option value="__blank__" ${lockedSelectVal === "__blank__" ? "selected" : ""}>All 20 Questions (Blank Slate)</option>
+          </select>
+        </div>
+        ${selectedEntry ? `
+          <div class="locked-select-summary">
+            <div style="display:flex;align-items:center;gap:0.5rem;flex-wrap:wrap;">
+              <span class="chip chip-indigo">🔒 LOCKED &amp; FINAL</span>
+              <strong>${esc(selectedEntry.playerName)}</strong>
+              <span class="field-hint">${selectedEntry.answeredCount ?? 0}/${activeQuestions.length} answered</span>
+              ${selectedStanding ? `
+                <span class="chip chip-gold mono">Rank #${selectedStanding.rank}</span>
+                <span class="chip chip-sky mono">Projected: ${fmtPts(selectedStanding.projectedTotal)} pts</span>
+                <span class="chip chip-emerald mono">Confirmed: ${fmtPts(selectedStanding.confirmedPoints)} pts</span>
+              ` : ""}
+            </div>
+            ${selectedStanding ? `<button type="button" class="btn btn-sm" id="locked-open-scorecard">Open Scorecard</button>` : ""}
+          </div>
+        ` : ""}
+        <div id="entry-so-far-slot">${renderEntriesSoFarRow(settings.season, entryList, activeQuestions.length)}</div>
+      </div>
+
+      <div class="entry-locked-form" aria-label="Locked ballot">
+        <div class="section-head" style="margin:1.5rem 0 0.75rem;">
+          <div>
+            <h3 class="section-title">Part 1 — Ranked Podium Pool (${rankedQuestions.length})</h3>
+            <p class="section-sub">Closest guess wins 15 pts, 2nd wins 10 pts, 3rd wins 5 pts (ties share full rank points) + Bullseye +5 pts.</p>
+          </div>
+        </div>
+        <div class="question-list">
+          ${rankedQuestions.map((q) => renderQuestionCard(q, { readOnly: true, answersMap: lockedAnswers })).join("")}
+        </div>
+
+        <div class="section-head" style="margin:1.75rem 0 0.75rem;">
+          <div>
+            <h3 class="section-title">Part 2 — Confidence Point Pool (${catQuestions.length} questions · ${confTotalPts} pts total)</h3>
+            <p class="section-sub">Each question is worth its assigned point value (${confValues.join(", ")}) if right.</p>
+          </div>
+        </div>
+        <div class="question-list">
+          ${catQuestions.map((q) => renderQuestionCard(q, { readOnly: true, answersMap: lockedAnswers })).join("")}
+        </div>
+      </div>
+    `;
+
+    host.querySelector("#goto-lb-btn")?.addEventListener("click", () => switchTab("leaderboard"));
+    host.querySelector("#locked-player-select")?.addEventListener("change", (e) => {
+      state.lockedEntryId = e.target.value;
+      renderEntryView();
+    });
+    host.querySelector("#locked-open-scorecard")?.addEventListener("click", () => {
+      if (selectedEntry) openPlayerScorecard(selectedEntry.id);
+    });
+    return;
+  }
+
+  const hud = countDraftReady(activeQuestions, confSet);
+  const confOwner = {};
+  for (const q of catQuestions) {
+    const c = state.draft.answers[q.id]?.confidence;
+    if (typeof c === "number" && confSet.has(c)) confOwner[c] = q.id;
+  }
+
+  const loadedFromCloud = Boolean(state.draft.loadedFromCloud && state.draft.playerName);
+  const existingEntryMeta = loadedFromCloud
+    ? entryList.find((e) => e.playerName.toLowerCase() === state.draft.playerName.trim().toLowerCase())
+    : null;
+  const hasActivePassword = Boolean(existingEntryMeta?.hasPassword || state.draft.password.trim().length >= 3);
+
+  const renderOpenCard = (q) => renderQuestionCard(q, { readOnly: false, answersMap: state.draft.answers, confOwnerMap: confOwner });
 
   host.innerHTML = `
     <div class="hero-banner">
@@ -1238,7 +1366,7 @@ function renderEntryView() {
         </div>
       </div>
       <div class="question-list">
-        ${rankedQuestions.map(renderQuestionCard).join("")}
+        ${rankedQuestions.map(renderOpenCard).join("")}
       </div>
 
       <div class="section-head" style="margin:1.75rem 0 0.75rem;">
@@ -1248,7 +1376,7 @@ function renderEntryView() {
         </div>
       </div>
       <div class="question-list">
-        ${catQuestions.map(renderQuestionCard).join("")}
+        ${catQuestions.map(renderOpenCard).join("")}
       </div>
 
       <div class="submit-bar" style="margin-top:1.4rem;">
@@ -1777,14 +1905,17 @@ function openPlayerScorecard(entryId) {
   });
 }
 
-// ==================== QUESTIONS & ODDS (Chart-free Official Slate & Odds Reference) ====================
-function renderQuestionsView() {
-  const host = document.getElementById("view-questions");
+// ==================== PLAYER PICKS (Single Home for Graphs, Odds, Forecasts & Filters) ====================
+function renderPicksView() {
+  const host = document.getElementById("view-picks");
   if (!host || !state.data) return;
 
-  const { settings, questions, questionBreakdowns } = state.data;
-  const categories = Array.from(new Set(questions.map((q) => q.category)));
+  const { settings, questions, entries, questionBreakdowns, standingsProjected } = state.data;
+  const complete = (entries || []).filter((e) => e.isComplete);
+  const publicComplete = complete.filter((e) => !e.answersRedacted);
+  const sealedComplete = complete.filter((e) => e.answersRedacted);
 
+  const categories = Array.from(new Set(questions.map((q) => q.category)));
   const filtered = questions.filter((q) => {
     if (state.qFilterCategory !== "all" && q.category !== state.qFilterCategory) return false;
     if (state.qFilterType !== "all") {
@@ -1795,170 +1926,15 @@ function renderQuestionsView() {
     return true;
   });
 
-  host.innerHTML = `
-    <div class="section-head">
-      <div>
-        <h2 class="section-title">Questions &amp; Live Odds</h2>
-        <p class="section-sub">Official ${settings.season} question slate, live values, external forecasts, market odds, and resolution rules. See <strong>Player Picks</strong> for distribution graphs.</p>
-      </div>
-      <div class="filter-bar">
-        <select id="qf-type" aria-label="Filter by pool" class="btn btn-sm">
-          <option value="all" ${state.qFilterType === "all" ? "selected" : ""}>All Types</option>
-          <option value="ranked" ${state.qFilterType === "ranked" ? "selected" : ""}>Numeric &amp; Date</option>
-          <option value="categorical" ${state.qFilterType === "categorical" ? "selected" : ""}>Yes/No &amp; MC</option>
-        </select>
-        <select id="qf-cat" aria-label="Filter by category" class="btn btn-sm">
-          <option value="all" ${state.qFilterCategory === "all" ? "selected" : ""}>All Categories</option>
-          ${categories.map((c) => `<option value="${esc(c)}" ${state.qFilterCategory === c ? "selected" : ""}>${esc(c)}</option>`).join("")}
-        </select>
-        <select id="qf-status" aria-label="Filter by status" class="btn btn-sm">
-          <option value="all" ${state.qFilterStatus === "all" ? "selected" : ""}>All Status</option>
-          <option value="open" ${state.qFilterStatus === "open" ? "selected" : ""}>Open</option>
-          <option value="resolved" ${state.qFilterStatus === "resolved" ? "selected" : ""}>Resolved</option>
-        </select>
-      </div>
-    </div>
-
-    <div class="question-list">
-      ${filtered
-        .map((q) => {
-          const bd = questionBreakdowns[q.id];
-          const srcHref = safeUrl(q.sourceUrl);
-          const isForecast = isForecastQuestion(q);
-          const statusChip =
-            q.status === "resolved"
-              ? `<span class="chip chip-emerald">Resolved: ${esc(fmtValue(q.resolvedValue, q))}</span>`
-              : q.status === "void"
-                ? `<span class="chip chip-rose">Void</span>`
-                : bd?.targetMode === "live"
-                  ? isForecast
-                    ? `<span class="chip chip-indigo">Forecast: ${esc(fmtValue(bd.targetValue, q))}</span>`
-                    : `<span class="chip chip-sky">Live: ${esc(fmtValue(bd.targetValue, q))}</span>`
-                  : `<span class="chip">Pending</span>`;
-
-          let bodyHtml = "";
-          if (isCategorical(q)) {
-            let maxProb = 0;
-            if (q.liveProbs && q.status === "open") {
-              for (const opt of q.options) {
-                const p = typeof q.liveProbs[opt] === "number" ? q.liveProbs[opt] : 0;
-                if (p > maxProb) maxProb = p;
-              }
-            }
-            bodyHtml = `
-              <div class="q-odds-pills" role="list" aria-label="Official market odds for ${esc(q.title)}">
-                ${q.options
-                  .map((opt) => {
-                    const probRaw = q.liveProbs && typeof q.liveProbs[opt] === "number" ? q.liveProbs[opt] : null;
-                    const probPct = probRaw !== null ? `${Math.round(probRaw * 100)}%` : "—";
-                    const isWinner = q.status === "resolved" && String(q.resolvedValue).toLowerCase() === opt.toLowerCase();
-                    const isLeader = !isWinner && q.status === "open" && probRaw !== null && maxProb > 0 && probRaw === maxProb;
-                    return `
-                      <span class="q-odds-pill ${isWinner ? "is-winner" : isLeader ? "is-leader" : ""}" role="listitem">
-                        <span>${isWinner ? "✓ " : ""}${esc(opt)}</span>
-                        <span class="q-odds-pill-pct">${esc(probPct)}</span>
-                      </span>`;
-                  })
-                  .join("")}
-              </div>`;
-          } else {
-            const readoutLabel =
-              q.status === "resolved"
-                ? "Official Final"
-                : bd?.targetMode === "live"
-                  ? isForecast
-                    ? "External Forecast"
-                    : q.questionType === "date"
-                      ? "Live NET Date"
-                      : "Live Value"
-                  : "Pending Release";
-            const readoutValue =
-              q.status === "resolved"
-                ? fmtValue(q.resolvedValue, q)
-                : bd?.targetMode === "live"
-                  ? fmtValue(bd.targetValue, q)
-                  : "—";
-            bodyHtml = `
-              <div class="q-meta-strip">
-                <span class="q-meta-readout">
-                  <span>${esc(readoutLabel)}:</span>
-                  <strong>${esc(readoutValue)}</strong>
-                </span>
-                <span class="chip chip-gold">Podium 15 / 10 / 5</span>
-                ${renderBullseyeBadge(q)}
-              </div>`;
-          }
-
-          return `
-            <article class="card">
-              <div class="q-head" style="margin-bottom:0.65rem;">
-                <div style="display:flex;flex-direction:column;gap:0.32rem;flex:1;min-width:220px;">
-                  <div style="display:flex;align-items:center;gap:0.42rem;flex-wrap:wrap;">
-                    <span class="q-num">Q${q.sortOrder}</span>
-                    <span class="chip chip-indigo">${esc(q.category)}</span>
-                    ${statusChip}
-                    ${q.lastFetchedAt ? `<span class="field-hint">Synced ${esc(fmtBogota(q.lastFetchedAt))}</span>` : ""}
-                  </div>
-                  <h3 class="q-title">${esc(q.title)}</h3>
-                  <p class="q-prompt">${esc(q.prompt)}</p>
-                </div>
-                <div class="q-head-actions">
-                  ${q.sourceName && srcHref ? `<a href="${esc(srcHref)}" target="_blank" rel="noopener noreferrer" class="btn btn-sm">${esc(q.sourceName)} ↗</a>` : ""}
-                  <button type="button" class="btn btn-sm btn-indigo" data-jump-graph="${esc(q.id)}">View Graph →</button>
-                </div>
-              </div>
-              ${q.baselineNote ? `<div class="q-baseline" style="margin-bottom:0.65rem;">${esc(q.baselineNote)}</div>` : ""}
-              ${bodyHtml}
-              ${q.resolutionCriteria ? `<p class="q-criteria-note"><strong>Resolution:</strong> ${esc(q.resolutionCriteria)}</p>` : ""}
-            </article>`;
-        })
-        .join("")}
-    </div>
-  `;
-
-  host.querySelector("#qf-type")?.addEventListener("change", (e) => {
-    state.qFilterType = e.target.value;
-    renderQuestionsView();
-  });
-  host.querySelector("#qf-cat")?.addEventListener("change", (e) => {
-    state.qFilterCategory = e.target.value;
-    renderQuestionsView();
-  });
-  host.querySelector("#qf-status")?.addEventListener("change", (e) => {
-    state.qFilterStatus = e.target.value;
-    renderQuestionsView();
-  });
-  host.querySelectorAll("[data-jump-graph]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const qId = btn.getAttribute("data-jump-graph");
-      state.picksViewMode = "graphs";
-      switchTab("picks");
-      requestAnimationFrame(() => {
-        const target = document.getElementById(`picks-q-${qId}`);
-        target?.scrollIntoView({ behavior: "smooth", block: "start" });
-      });
-    });
-  });
-}
-
-// ==================== PLAYER PICKS (Numerical Graphs + By-Player Ballots) ====================
-function renderPicksView() {
-  const host = document.getElementById("view-picks");
-  if (!host || !state.data) return;
-
-  const { settings, questions, entries, questionBreakdowns, standingsProjected } = state.data;
-  const complete = (entries || []).filter((e) => e.isComplete);
-  const publicComplete = complete.filter((e) => !e.answersRedacted);
-  const sealedComplete = complete.filter((e) => e.answersRedacted);
-
-  const rankedQuestions = questions.filter((q) => !isCategorical(q));
-  const catQuestions = questions.filter((q) => isCategorical(q));
+  const rankedQuestions = filtered.filter((q) => !isCategorical(q));
+  const catQuestions = filtered.filter((q) => isCategorical(q));
+  const allRankedCount = questions.filter((q) => !isCategorical(q)).length;
 
   const headerHtml = `
     <div class="section-head">
       <div>
         <h2 class="section-title">Player Picks</h2>
-        <p class="section-sub">Compare every player’s predictions on live numerical scales and market-odds charts (sealed ballots reveal after the Jan 7 lock).</p>
+        <p class="section-sub">Compare every player’s predictions against live values, external predictions, and market odds — with resolution rules and filters (sealed ballots reveal after the Jan 7 lock).</p>
       </div>
       <div class="segmented" role="group" aria-label="Player picks view mode">
         <button type="button" class="${state.picksViewMode === "graphs" ? "active" : ""}" data-picks-mode="graphs">All Picks (Graphs)</button>
@@ -1972,7 +1948,7 @@ function renderPicksView() {
       publicComplete.length === 0
         ? `<div class="card card-gold" style="display:flex;align-items:center;justify-content:space-between;gap:1rem;flex-wrap:wrap;">
              <div>
-               <strong style="color:var(--gold);">Showing Official Live Baselines &amp; Forecasts</strong>
+               <strong style="color:var(--gold);">Showing Official Live Baselines &amp; Predictions</strong>
                <p class="section-sub">${sealedComplete.length > 0 ? `${sealedComplete.length} sealed ballot(s) are already locked in and hidden until Jan 7. ` : ""}Once public ballots are submitted, player pins appear right on each numerical graph below.</p>
              </div>
              ${!settings.entriesLocked ? `<button type="button" class="btn btn-primary btn-sm" id="picks-open-entry">Open Entry Portal</button>` : ""}
@@ -1991,6 +1967,30 @@ function renderPicksView() {
              </div>` : ""}
            </div>`;
 
+    const hasActiveFilter =
+      state.qFilterType !== "all" || state.qFilterCategory !== "all" || state.qFilterStatus !== "all";
+    const filterToolbarHtml = `
+      <div class="picks-toolbar">
+        <div class="filter-bar">
+          <select id="pf-type" aria-label="Filter by pool" class="btn btn-sm">
+            <option value="all" ${state.qFilterType === "all" ? "selected" : ""}>All Types</option>
+            <option value="ranked" ${state.qFilterType === "ranked" ? "selected" : ""}>Numeric &amp; Date</option>
+            <option value="categorical" ${state.qFilterType === "categorical" ? "selected" : ""}>Yes/No &amp; MC</option>
+          </select>
+          <select id="pf-cat" aria-label="Filter by category" class="btn btn-sm">
+            <option value="all" ${state.qFilterCategory === "all" ? "selected" : ""}>All Categories</option>
+            ${categories.map((c) => `<option value="${esc(c)}" ${state.qFilterCategory === c ? "selected" : ""}>${esc(c)}</option>`).join("")}
+          </select>
+          <select id="pf-status" aria-label="Filter by status" class="btn btn-sm">
+            <option value="all" ${state.qFilterStatus === "all" ? "selected" : ""}>All Status</option>
+            <option value="open" ${state.qFilterStatus === "open" ? "selected" : ""}>Open</option>
+            <option value="resolved" ${state.qFilterStatus === "resolved" ? "selected" : ""}>Resolved</option>
+          </select>
+          ${hasActiveFilter ? `<button type="button" class="btn btn-sm" id="pf-reset">Reset</button>` : ""}
+        </div>
+        <span class="field-hint">Showing ${filtered.length} of ${questions.length} questions</span>
+      </div>`;
+
     const rankedCardsHtml = rankedQuestions
       .map((q) => {
         const bd = questionBreakdowns[q.id];
@@ -1999,11 +1999,13 @@ function renderPicksView() {
         const statusChip =
           q.status === "resolved"
             ? `<span class="chip chip-emerald">Final: ${esc(fmtValue(q.resolvedValue, q))}</span>`
-            : bd?.targetMode === "live"
-              ? isForecast
-                ? `<span class="chip chip-sky">Forecast: ${esc(fmtValue(bd.targetValue, q))}</span>`
-                : `<span class="chip chip-gold">Live: ${esc(fmtValue(bd.targetValue, q))}</span>`
-              : `<span class="chip">Pending</span>`;
+            : q.status === "void"
+              ? `<span class="chip chip-rose">Void</span>`
+              : bd?.targetMode === "live"
+                ? isForecast
+                  ? `<span class="chip chip-sky">Predicted: ${esc(fmtValue(bd.targetValue, q))}</span>`
+                  : `<span class="chip chip-gold">Live: ${esc(fmtValue(bd.targetValue, q))}</span>`
+                : `<span class="chip">${q.id === "2027-q07" ? "Pending (Mar 5)" : "Pending"}</span>`;
 
         return `
           <article class="card" id="picks-q-${esc(q.id)}">
@@ -2013,13 +2015,16 @@ function renderPicksView() {
                   <span class="q-num">Q${q.sortOrder}</span>
                   <span class="chip chip-indigo">${esc(q.category)}</span>
                   ${statusChip}
-                  ${q.sourceName && srcHref ? `<a href="${esc(srcHref)}" target="_blank" rel="noopener noreferrer" class="chip chip-sky">${esc(q.sourceName)} ↗</a>` : ""}
+                  ${q.sourceName ? (srcHref ? `<a href="${esc(srcHref)}" target="_blank" rel="noopener noreferrer" class="chip chip-sky">${esc(q.sourceName)} ↗</a>` : `<span class="chip chip-sky">${esc(q.sourceName)}</span>`) : ""}
+                  ${q.lastFetchedAt ? `<span class="field-hint">Synced ${esc(fmtBogota(q.lastFetchedAt))}</span>` : ""}
                   <span class="field-hint">${bd?.participantCount ?? 0} pick${(bd?.participantCount ?? 0) === 1 ? "" : "s"} plotted</span>
                 </div>
                 <h3 class="q-title">${esc(q.title)}</h3>
+                <p class="q-prompt" style="margin:0.15rem 0 0;">${esc(q.prompt)}</p>
               </div>
             </div>
             ${renderNumericGraph(q, bd, { showMiniTable: true })}
+            ${q.resolutionCriteria ? `<details class="criteria-details" style="margin-top:0.55rem;"><summary>Resolution rules</summary><p>${esc(q.resolutionCriteria)}</p></details>` : ""}
           </article>`;
       })
       .join("");
@@ -2028,6 +2033,7 @@ function renderPicksView() {
       .map((q) => {
         const bd = questionBreakdowns[q.id];
         const srcHref = safeUrl(q.sourceUrl);
+        const pred = getPredictedOutcome(q);
         const scoresByOpt = new Map();
         for (const opt of q.options) scoresByOpt.set(opt.toLowerCase(), []);
         for (const sc of bd?.scores || []) {
@@ -2038,6 +2044,14 @@ function renderPicksView() {
         }
 
         const totalPicks = Math.max(1, Object.values(bd?.consensusCounts || {}).reduce((s, n) => s + n, 0));
+        const outcomeChip =
+          q.status === "resolved"
+            ? `<span class="chip chip-emerald">Final: ${esc(q.resolvedValue)}</span>`
+            : q.status === "void"
+              ? `<span class="chip chip-rose">Void</span>`
+              : pred
+                ? `<span class="chip chip-sky">${pred.tied ? `Toss-up (${pred.pct}%)` : `Predicted: ${esc(pred.option)} (${pred.pct}%)`}</span>`
+                : `<span class="chip">Pending</span>`;
 
         return `
           <article class="card" id="picks-q-${esc(q.id)}">
@@ -2046,9 +2060,12 @@ function renderPicksView() {
                 <div style="display:flex;align-items:center;gap:0.4rem;flex-wrap:wrap;">
                   <span class="q-num">Q${q.sortOrder}</span>
                   <span class="chip chip-indigo">${esc(q.category)}</span>
-                  ${q.status === "resolved" ? `<span class="chip chip-emerald">Final: ${esc(q.resolvedValue)}</span>` : q.sourceName ? (srcHref ? `<a href="${esc(srcHref)}" target="_blank" rel="noopener noreferrer" class="chip chip-sky">${esc(q.sourceName)} ↗</a>` : `<span class="chip chip-sky">${esc(q.sourceName)}</span>`) : ""}
+                  ${outcomeChip}
+                  ${q.sourceName ? (srcHref ? `<a href="${esc(srcHref)}" target="_blank" rel="noopener noreferrer" class="chip chip-sky">${esc(q.sourceName)} ↗</a>` : `<span class="chip chip-sky">${esc(q.sourceName)}</span>`) : ""}
+                  ${q.lastFetchedAt ? `<span class="field-hint">Synced ${esc(fmtBogota(q.lastFetchedAt))}</span>` : ""}
                 </div>
                 <h3 class="q-title">${esc(q.title)}</h3>
+                <p class="q-prompt" style="margin:0.15rem 0 0;">${esc(q.prompt)}</p>
               </div>
             </div>
             <div style="display:flex;flex-direction:column;gap:0.5rem;">
@@ -2061,11 +2078,17 @@ function renderPicksView() {
                   const optScores = scoresByOpt.get(opt.toLowerCase()) || [];
                   const pickPct = bd?.participantCount > 0 ? Math.round((optScores.length / totalPicks) * 100) : 0;
                   const isWinner = q.status === "resolved" && String(q.resolvedValue).toLowerCase() === opt.toLowerCase();
+                  const isPredicted =
+                    !isWinner &&
+                    q.status === "open" &&
+                    pred &&
+                    !pred.tied &&
+                    opt.toLowerCase() === pred.option.toLowerCase();
                   return `
-                    <div class="odds-bar-row">
-                      <span style="font-weight:${isWinner ? "700" : "500"};color:${isWinner ? "var(--emerald)" : "var(--text-primary)"};">${isWinner ? "✓ " : ""}${esc(opt)}</span>
+                    <div class="odds-bar-row ${isWinner ? "is-winner" : isPredicted ? "is-predicted" : ""}">
+                      <span>${isWinner ? "✓ " : isPredicted ? "★ " : ""}${esc(opt)}</span>
                       <div class="odds-track"><div class="odds-fill" style="width:${prob !== null ? prob : pickPct}%;${isWinner ? "background:var(--emerald);" : ""}"></div></div>
-                      <span class="num-col" style="color:var(--sky);">${prob !== null ? `${prob}%` : "—"}</span>
+                      <span class="num-col" style="color:${isWinner ? "var(--emerald)" : "var(--sky)"};">${prob !== null ? `${prob}%` : "—"}</span>
                       <span class="num-col" style="color:var(--text-muted);">${bd?.participantCount > 0 ? `${optScores.length} (${pickPct}%)` : "0"}</span>
                     </div>
                     ${optScores.length > 0 ? `
@@ -2078,6 +2101,7 @@ function renderPicksView() {
                 })
                 .join("")}
             </div>
+            ${q.resolutionCriteria ? `<details class="criteria-details" style="margin-top:0.65rem;"><summary>Resolution rules</summary><p>${esc(q.resolutionCriteria)}</p></details>` : ""}
           </article>`;
       })
       .join("");
@@ -2085,20 +2109,32 @@ function renderPicksView() {
     host.innerHTML = `
       ${headerHtml}
       ${noticeHtml}
-      <div class="section-head" style="margin-top:0.5rem;">
-        <div>
-          <h3 class="section-title">Part 1 — Numerical &amp; Date Graphs (Q1–Q${rankedQuestions.length})</h3>
-          <p class="section-sub">Each pin marks a player’s guess relative to today’s live value (prices, TRM, launch date) or latest external full-year forecast (launches, quakes, storms, measles).</p>
+      ${filterToolbarHtml}
+      ${filtered.length === 0 ? `
+        <div class="card card-gold" style="text-align:center;padding:2rem 1.25rem;">
+          <h3 style="font-family:var(--font-display);color:var(--gold);margin:0 0 0.4rem;">No Matching Questions</h3>
+          <p class="section-sub" style="margin-bottom:0.9rem;">Try clearing one of the filters above to see more questions.</p>
+          <button type="button" class="btn btn-primary btn-sm" id="pf-empty-reset">Reset Filters</button>
         </div>
-      </div>
-      <div class="question-list">${rankedCardsHtml}</div>
-      <div class="section-head" style="margin-top:1rem;">
-        <div>
-          <h3 class="section-title">Part 2 — Market Odds vs. Player Picks (Q${rankedQuestions.length + 1}–Q${questions.length})</h3>
-          <p class="section-sub">See who sided with Polymarket/Kalshi consensus and how many points they wagered.</p>
+      ` : ""}
+      ${rankedQuestions.length > 0 ? `
+        <div class="section-head" style="margin-top:0.5rem;">
+          <div>
+            <h3 class="section-title">Part 1 — Numerical &amp; Date Graphs (Q1–Q${allRankedCount})</h3>
+            <p class="section-sub">Each pin marks a player’s guess relative to today’s live value (prices, TRM, launch date) or latest external full-year prediction (launches, quakes, storms, measles).</p>
+          </div>
         </div>
-      </div>
-      <div class="question-list">${catCardsHtml}</div>
+        <div class="question-list">${rankedCardsHtml}</div>
+      ` : ""}
+      ${catQuestions.length > 0 ? `
+        <div class="section-head" style="margin-top:1rem;">
+          <div>
+            <h3 class="section-title">Part 2 — Market Odds vs. Player Picks (Q${allRankedCount + 1}–Q${questions.length})</h3>
+            <p class="section-sub">Predicted outcomes lead each card (★), showing who sided with Polymarket/Kalshi consensus and how many points they wagered.</p>
+          </div>
+        </div>
+        <div class="question-list">${catCardsHtml}</div>
+      ` : ""}
     `;
   } else {
     // By Player (Ballot) mode
@@ -2153,6 +2189,7 @@ function renderPicksView() {
                   const bd = questionBreakdowns[q.id];
                   const s = standing?.perQuestion[q.id];
                   const ans = activeEntry.answers[q.id];
+                  const pred = isCategorical(q) ? getPredictedOutcome(q) : null;
                   const prob =
                     isCategorical(q) && ans?.value && q.liveProbs && typeof q.liveProbs[ans.value] === "number"
                       ? Math.round(q.liveProbs[ans.value] * 100)
@@ -2169,7 +2206,15 @@ function renderPicksView() {
                           <div class="field-hint">
                             Pick: <strong style="color:var(--text-primary);">${esc(fmtValue(ans?.value, q))}</strong>
                             ${s?.distanceLabel ? ` • ${esc(s.distanceLabel)}` : ""}
-                            ${q.status === "resolved" ? ` • Outcome: <span style="color:var(--emerald);">${esc(fmtValue(q.resolvedValue, q))}</span>` : q.currentValue ? ` • ${isForecastQuestion(q) ? "Forecast" : "Live"}: ${esc(fmtValue(q.currentValue, q))}` : ""}
+                            ${q.status === "resolved"
+                              ? ` • Outcome: <span style="color:var(--emerald);">${esc(fmtValue(q.resolvedValue, q))}</span>`
+                              : isCategorical(q)
+                                ? pred
+                                  ? ` • Market predicts: <strong style="color:var(--sky);">${pred.tied ? `Toss-up (${pred.pct}%)` : `${esc(pred.option)} (${pred.pct}%)`}</strong>`
+                                  : ""
+                                : q.currentValue
+                                  ? ` • ${isForecastQuestion(q) ? "Predicted" : "Live"}: ${esc(fmtValue(q.currentValue, q))}`
+                                  : ""}
                           </div>
                         </div>
                         <div style="display:flex;align-items:center;gap:0.35rem;flex-wrap:wrap;">
@@ -2206,6 +2251,26 @@ function renderPicksView() {
       renderPicksView();
     });
   });
+  host.querySelector("#pf-type")?.addEventListener("change", (e) => {
+    state.qFilterType = e.target.value;
+    renderPicksView();
+  });
+  host.querySelector("#pf-cat")?.addEventListener("change", (e) => {
+    state.qFilterCategory = e.target.value;
+    renderPicksView();
+  });
+  host.querySelector("#pf-status")?.addEventListener("change", (e) => {
+    state.qFilterStatus = e.target.value;
+    renderPicksView();
+  });
+  const resetFilters = () => {
+    state.qFilterType = "all";
+    state.qFilterCategory = "all";
+    state.qFilterStatus = "all";
+    renderPicksView();
+  };
+  host.querySelector("#pf-reset")?.addEventListener("click", resetFilters);
+  host.querySelector("#pf-empty-reset")?.addEventListener("click", resetFilters);
   host.querySelector("#picks-open-entry")?.addEventListener("click", () => switchTab("entry"));
   host.querySelectorAll("[data-pick-player]").forEach((btn) => {
     btn.addEventListener("click", () => {

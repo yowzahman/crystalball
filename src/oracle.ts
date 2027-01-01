@@ -255,6 +255,7 @@ export function parsePolymarketEventProbs(
   for (const entry of markets) {
     if (!entry || typeof entry !== "object") continue;
     const mk = entry as PolymarketMarket;
+    if (mk.active === false && !mk.closed) continue;
     const label = String(mk.groupItemTitle ?? mk.question ?? "").trim();
     const prob = extractPolymarketYesProb(mk);
     if (!label || prob === null) continue;
@@ -550,6 +551,7 @@ export function parsePolymarketNumericForecast(payload: unknown): number | null 
   for (const entry of markets) {
     if (!entry || typeof entry !== "object") continue;
     const mk = entry as PolymarketMarket;
+    if (mk.active === false && !mk.closed) continue;
     const prob = extractPolymarketYesProb(mk);
     if (prob === null) continue;
     const closed = Boolean(mk.closed);

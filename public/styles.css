@@ -1286,7 +1286,7 @@ a.chip:hover {
   border-radius: var(--radius-md);
 }
 
-/* ==================== Questions & Odds / Number-Line Plot ==================== */
+/* ==================== Player Picks / Odds Bars / Number-Line Plot ==================== */
 .filter-bar {
   display: flex;
   align-items: center;
@@ -1924,99 +1924,88 @@ dialog.cb-dialog::backdrop {
   color: var(--text-muted);
 }
 
-/* ==================== Chart-free Questions & Odds Reference Cards ==================== */
-[id^="picks-q-"] {
-  scroll-margin-top: 112px;
+/* ==================== Locked Entry Portal & Player Picks Enhancements ==================== */
+.entry-locked-form .q-card {
+  background: var(--surface-1);
 }
 
-.q-head-actions {
-  display: flex;
-  align-items: center;
-  gap: 0.45rem;
-  flex-wrap: wrap;
-  flex-shrink: 0;
-}
-
-.q-odds-pills {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.48rem;
-  margin-top: 0.15rem;
-}
-
-.q-odds-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.45rem;
-  padding: 0.38rem 0.72rem;
-  border-radius: 999px;
-  border: 1px solid var(--border-subtle);
+.entry-locked-form input[disabled] {
+  color: var(--text-primary);
   background: var(--surface-2);
-  color: var(--text-secondary);
-  font-size: 0.84rem;
-  font-weight: 500;
-}
-
-.q-odds-pill.is-leader {
-  background: var(--sky-soft);
-  border-color: rgba(3, 105, 161, 0.32);
-  color: #0c4a6e;
+  border-color: var(--border-subtle);
+  opacity: 0.96;
+  cursor: default;
   font-weight: 600;
 }
 
-.q-odds-pill.is-winner {
-  background: var(--emerald-soft);
-  border-color: rgba(4, 120, 87, 0.38);
-  color: #065f46;
-  font-weight: 700;
+.entry-locked-form .option-pill {
+  cursor: default;
 }
 
-.q-odds-pill-pct {
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
-  font-feature-settings: "tnum" 1;
-  color: var(--sky);
+.entry-locked-form .option-pill:not(.selected) {
+  opacity: 0.58;
 }
 
-.q-odds-pill.is-winner .q-odds-pill-pct {
-  color: var(--emerald);
+.entry-locked-form .option-pill.selected {
+  opacity: 1;
+  border-color: var(--sky);
+  background: var(--sky-soft);
+  color: #0c4a6e;
+  box-shadow: 0 0 0 1px rgba(3, 105, 161, 0.2);
 }
 
-.q-meta-strip {
+.entry-locked-form .option-pill input[type="radio"][disabled] {
+  cursor: default;
+  opacity: 0.95;
+}
+
+.entry-locked-form .conf-btn[disabled] {
+  cursor: default;
+}
+
+.entry-locked-form .conf-btn:not(.selected)[disabled] {
+  opacity: 0.42;
+}
+
+.entry-locked-form .conf-btn.selected[disabled] {
+  opacity: 1;
+}
+
+.locked-select-summary {
   display: flex;
   align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
   flex-wrap: wrap;
-  gap: 0.5rem;
-  padding: 0.62rem 0.85rem;
-  border-radius: var(--radius-sm);
-  background: var(--surface-2);
-  border: 1px solid var(--border-subtle);
-  font-size: 0.85rem;
-  color: var(--text-secondary);
+  margin-top: 0.75rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--border-subtle);
 }
 
-.q-meta-readout {
-  display: inline-flex;
+.picks-toolbar {
+  display: flex;
   align-items: center;
-  gap: 0.42rem;
-  margin-right: 0.35rem;
+  justify-content: space-between;
+  gap: 0.65rem;
+  flex-wrap: wrap;
+  margin: -0.25rem 0 0.2rem;
 }
 
-.q-meta-readout strong {
-  color: var(--text-primary);
-  font-variant-numeric: tabular-nums;
-  font-feature-settings: "tnum" 1;
+.odds-bar-row.is-predicted {
+  background: var(--sky-soft);
+  border-radius: var(--radius-sm);
+  padding: 0.22rem 0.42rem;
+  margin: 0 -0.42rem;
 }
 
-.q-criteria-note {
-  margin: 0.65rem 0 0;
-  font-size: 0.82rem;
-  line-height: 1.5;
-  color: var(--text-muted);
+.odds-bar-row.is-predicted > span:first-child {
+  font-weight: 700;
+  color: #0c4a6e;
 }
 
-.q-criteria-note strong {
-  color: var(--text-secondary);
+.odds-bar-row.is-winner > span:first-child {
+  font-weight: 700;
+  color: var(--emerald);
 }
 
 @media (prefers-reduced-motion: reduce) {
